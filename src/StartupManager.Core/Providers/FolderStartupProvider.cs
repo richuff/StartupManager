@@ -4,20 +4,28 @@ namespace StartupManager.Core.Providers;
 
 /// <summary>
 /// Manages a Startup folder full of .lnk shortcut files. A shortcut present in
-/// the folder is "enabled"; disabling moves it into a hidden child folder so it
-/// no longer sits in the Startup folder proper. This is important: Windows runs
-/// every TOP-LEVEL file in the Startup folder at logon regardless of extension,
-/// so leaving an "a.lnk.disabled" file there makes Windows try to open it on
-/// every boot. Keeping disabled shortcuts in a subfolder avoids that entirely
-/// while still letting us enumerate and re-enable them without admin rights.
+/// the folder is "enabled"; disabling moves it out of the Startup tree so it no
+/// longer sits in the Startup folder proper. This is important: Windows walks
+/// every entry in the Startup folder at logon and "opens" it, so leaving an
+/// "a.lnk.disabled" file there makes Windows try to open it on every boot — and
+/// leaving a SUB-FOLDER there makes Windows pop an Explorer window at every
+/// boot. Disabled shortcuts therefore live under %LocalAppData% instead, which
+/// still lets us enumerate and re-enable them without admin rights.
 /// </summary>
 public class FolderStartupProvider : IStartupProvider
 {
     // Legacy suffix used by old builds that renamed shortcuts in place. We still
     // read these (and migrate them on enumerate) for backwards compatibility.
     private const string DisabledExt = ".disabled";
-    // Hidden child folder holding disabled shortcuts. Windows ignores subfolders.
-    private const string DisabledDirName = ".sm-disabled";
+    // Legacy child folder inside the Startup folder. Old builds parked disabled
+    // shortcuts here; Windows opened it in Explorer at logon, so we migrate the
+    // contents out and delete it.
+    private const string LegacyDisabledDirName = ".sm-disabled";
+    // External store for disabled shortcuts, keyed by startup location. Living
+    // outside the Startup folder is what keeps Explorer from opening it.
+    private static readonly string DisabledRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "StartupManager", "Disabled");
 
     public EntryLocation Location { get; }
 
@@ -25,11 +33,15 @@ public class FolderStartupProvider : IStartupProvider
 
     private readonly string _folderPath;
     private readonly string _disabledDir;
+    private readonly string _legacyDisabledDir;
 
     public FolderStartupProvider(string folderPath, EntryLocation location)
     {
         _folderPath = folderPath;
-        _disabledDir = Path.Combine(folderPath, DisabledDirName);
+        // One store per location so the per-user and all-users Startup folders
+        // can both hold a disabled shortcut with the same file name.
+        _disabledDir = Path.Combine(DisabledRoot, location.ToString());
+        _legacyDisabledDir = Path.Combine(folderPath, LegacyDisabledDirName);
         Location = location;
         CanWrite = Directory.Exists(folderPath) && HasWriteAccess(folderPath);
     }
@@ -54,15 +66,15 @@ public class FolderStartupProvider : IStartupProvider
         var list = new List<StartupEntry>();
         if (!Directory.Exists(_folderPath)) return list;
 
-        // Migrate any legacy top-level ".lnk.disabled" files into the hidden
-        // subfolder so Windows stops trying to open them at next logon.
+        // Migrate any legacy ".lnk.disabled" files and the old ".sm-disabled"
+        // child folder out of the Startup tree so Windows stops opening them.
         MigrateLegacyDisabled();
 
         // Enabled: top-level "*.lnk" shortcuts.
         foreach (var file in Directory.EnumerateFiles(_folderPath, "*.lnk"))
             list.Add(DescribeEntry(file, enabled: true));
 
-        // Disabled: shortcuts kept in the hidden child folder (plain "*.lnk").
+        // Disabled: shortcuts kept in the external store (plain "*.lnk").
         if (Directory.Exists(_disabledDir))
         {
             foreach (var file in Directory.EnumerateFiles(_disabledDir, "*.lnk"))
@@ -72,30 +84,42 @@ public class FolderStartupProvider : IStartupProvider
         return list;
     }
 
-    /// <summary>Move old in-place "*.lnk.disabled" files from the Startup folder
-    /// root into the hidden subfolder. Best effort: never let a migration hiccup
-    /// break enumeration.</summary>
+    /// <summary>Move old disabled shortcuts into the external store, then drop
+    /// the legacy in-folder child directory. Best effort: never let a migration
+    /// hiccup break enumeration.</summary>
     private void MigrateLegacyDisabled()
     {
-        if (!CanWrite || !Directory.Exists(_folderPath)) return;
+        if (!Directory.Exists(_folderPath)) return;
         try
         {
+            // Old builds renamed the shortcut in place: "Name.lnk.disabled".
             foreach (var file in Directory.EnumerateFiles(_folderPath, "*.lnk" + DisabledExt))
+                MoveToDisabledStore(file, Path.GetFileName(file)[..^(".lnk" + DisabledExt).Length] + ".lnk");
+
+            // Older builds parked them in ".sm-disabled" inside the Startup folder.
+            if (Directory.Exists(_legacyDisabledDir))
             {
-                var fileName = Path.GetFileName(file);
-                var baseName = fileName[..^( ".lnk" + DisabledExt ).Length];
-                var dest = Path.Combine(_disabledDir, baseName + ".lnk");
-                try
-                {
-                    Directory.CreateDirectory(_disabledDir);
-                    // If a same-named enabled shortcut somehow exists, don't overwrite it.
-                    if (File.Exists(dest)) { File.Delete(file); continue; }
-                    File.Move(file, dest);
-                }
-                catch { /* leave it; will retry next time */ }
+                foreach (var file in Directory.EnumerateFiles(_legacyDisabledDir, "*.lnk"))
+                    MoveToDisabledStore(file, Path.GetFileName(file));
+
+                // Windows opens the folder itself at logon, so it has to go.
+                try { Directory.Delete(_legacyDisabledDir, recursive: true); } catch { }
             }
         }
         catch { /* best effort */ }
+    }
+
+    private void MoveToDisabledStore(string sourceFile, string fileName)
+    {
+        try
+        {
+            Directory.CreateDirectory(_disabledDir);
+            var dest = Path.Combine(_disabledDir, fileName);
+            // If a same-named entry is already stored, the legacy copy is stale.
+            if (File.Exists(dest)) { File.Delete(sourceFile); return; }
+            File.Move(sourceFile, dest);
+        }
+        catch { /* leave it; will retry next time */ }
     }
 
     private StartupEntry DescribeEntry(string file, bool enabled)

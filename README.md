@@ -46,7 +46,9 @@ Windows 启动项与执行队列管理工具。原生 **C# / .NET 10 + WPF**，�
 | 延迟启动（本工具管理） | `Delayed` | 普通用户 |
 
 > 禁用 Run 项采用「移到同级 `StartupManagerDisabled` 子键」的方式，命令不丢失、可还原。
-> 禁用启动文件夹项采用「`.lnk` 改名加 `.disabled`」的方式，同样可还原。
+> 禁用启动文件夹项采用「快捷方式移到 `%LocalAppData%\StartupManager\Disabled\<位置>`」的方式，
+> 同样可还原。**必须移出启动文件夹本身**：Windows 登录时会把启动文件夹里的每个条目都「打开」一次，
+> 无论是 `.lnk.disabled` 这种改名文件，还是 `.sm-disabled` 这种子目录，都会导致每次开机弹出资源管理器窗口。
 > RunOnce 是一次性启动，禁用即删除该值。
 
 ## 架构
