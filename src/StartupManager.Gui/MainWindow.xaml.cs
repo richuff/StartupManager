@@ -213,28 +213,31 @@ public partial class MainWindow : Window
     private void OnToggleNavCollapse(object sender, RoutedEventArgs e)
     {
         _manualNavCollapsed = !_manualNavCollapsed;
-        ApplyNavWidth();
+        ApplyNavWidth(animate: true);
     }
 
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e)
     {
-        ApplyNavWidth();
+        ApplyNavWidth(animate: false);
         UpdateNavIndicatorPosition(instant: true);
     }
 
-    private void ApplyNavWidth()
+    private void ApplyNavWidth(bool animate = false)
     {
         bool compact = _manualNavCollapsed || ActualWidth < 860;
         if (compact == _isCompactNav && NavColumn.Width.Value > 0) return;
         _isCompactNav = compact;
 
-        NavColumn.Width = new GridLength(compact ? 56 : 220);
+        // 导航轨道宽度、内边距与标签做同步过渡，折叠/展开更顺滑。
         var labelVis = compact ? Visibility.Collapsed : Visibility.Visible;
-        NavLabelStartup.Visibility = labelVis;
-        NavLabelDelayed.Visibility = labelVis;
-        NavLabelQueues.Visibility = labelVis;
-        NavLabelMcp.Visibility = labelVis;
-        NavLabelSettings.Visibility = labelVis;
+        AnimateLabel(NavLabelStartup);
+        AnimateLabel(NavLabelDelayed);
+        AnimateLabel(NavLabelQueues);
+        AnimateLabel(NavLabelMcp);
+        AnimateLabel(NavLabelSettings);
+
+        void AnimateLabel(FrameworkElement label)
+            => FluentMotionHelper.AnimateNavLabel(label, !compact, animate);
 
         // 窄窗口下优先保留名称与命令，隐藏次要的位置/发行者/延迟列。
         if (LocationColumn is not null) LocationColumn.Visibility = labelVis;
@@ -243,28 +246,63 @@ public partial class MainWindow : Window
         if (SearchHost is not null)
         {
             var contentWidth = Math.Max(0, ActualWidth - (compact ? 56 : 220) - 48);
-            SearchHost.Width = compact ? Math.Clamp(contentWidth - 300, 160, 420) : 360;
+            var targetWidth = compact ? Math.Clamp(contentWidth - 300, 160, 420) : 360;
+            FluentMotionHelper.AnimateWidth(SearchHost, targetWidth, animate);
         }
         if (FilterLabel is not null) FilterLabel.Visibility = labelVis;
         if (NewButtonLabel is not null) NewButtonLabel.Visibility = labelVis;
         if (PageStatusHost is not null) PageStatusHost.Visibility = labelVis;
 
         // 紧凑导航去掉左右内边距，避免图标在 56px 轨道内被裁切。
-        NavHost.Margin = compact ? new Thickness(4, 6, 4, 8) : new Thickness(8, 6, 8, 8);
-        var navAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
-        var navPadding = compact ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+        FluentMotionHelper.AnimateMargin(
+            NavHost,
+            compact ? new Thickness(4, 6, 4, 8) : new Thickness(8, 6, 8, 8),
+            animate);
+
+        // 过渡期间保持左对齐并动画内边距，避免图标在宽轨道里瞬间跳到中心。
+        const HorizontalAlignment navAlignment = HorizontalAlignment.Left;
+        var navPadding = compact ? new Thickness(16, 0, 16, 0) : new Thickness(12, 0, 12, 0);
         foreach (var item in NavList.Items)
             if (item is ListBoxItem navItem)
             {
                 navItem.HorizontalContentAlignment = navAlignment;
-                navItem.Padding = navPadding;
+                FluentMotionHelper.AnimateNavItemPadding(navItem, navPadding, animate);
             }
         foreach (var item in BottomNavList.Items)
             if (item is ListBoxItem navItem)
             {
                 navItem.HorizontalContentAlignment = navAlignment;
-                navItem.Padding = navPadding;
+                FluentMotionHelper.AnimateNavItemPadding(navItem, navPadding, animate);
             }
+
+        // 轨道动画结束后回落到“居中 + 0 内边距”的稳定布局：
+        // 图标位置不变，但不再依赖精确 16px 内边距，滚动条或 DPI 取整也不会挤压图标。
+        var settledCompact = compact;
+        FluentMotionHelper.AnimateNavWidth(
+            NavColumn,
+            compact ? 56 : 220,
+            animate,
+            onCompleted: () => SettleNavItems(settledCompact));
+    }
+
+    private void SettleNavItems(bool compact)
+    {
+        if (_isCompactNav != compact) return;
+
+        var alignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        var padding = compact ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+        foreach (var item in NavList.Items)
+            ApplySettledNavItem(item, alignment, padding);
+        foreach (var item in BottomNavList.Items)
+            ApplySettledNavItem(item, alignment, padding);
+    }
+
+    private static void ApplySettledNavItem(object item, HorizontalAlignment alignment, Thickness padding)
+    {
+        if (item is not ListBoxItem navItem) return;
+        navItem.BeginAnimation(Control.PaddingProperty, null);
+        navItem.HorizontalContentAlignment = alignment;
+        navItem.Padding = padding;
     }
 
     // ---- System Tray & WindowChrome Maximized Bounds ----

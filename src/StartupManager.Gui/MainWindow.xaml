@@ -136,7 +136,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- Left Navigation Pane (transparent over Mica, collapsible to 56px compact rail) -->
-            <Grid x:Name="NavHost" Grid.Column="0" Margin="8,6,8,8">
+            <Grid x:Name="NavHost" Grid.Column="0" Margin="8,6,8,8" ClipToBounds="True">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -258,7 +258,7 @@
 
                             <!-- Left: Search + Filter -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Grid x:Name="SearchHost" Width="280">
+                                <Grid x:Name="SearchHost" Width="360">
                                     <Border>
                                         <Border.Style>
                                             <Style TargetType="Border">

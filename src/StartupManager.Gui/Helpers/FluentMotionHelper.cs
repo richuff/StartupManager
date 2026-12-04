@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 
@@ -16,6 +17,7 @@ internal static class FluentMotionHelper
     public static readonly Duration DurationFast = new(TimeSpan.FromMilliseconds(120));
     public static readonly Duration DurationNormal = new(TimeSpan.FromMilliseconds(180));
     public static readonly Duration DurationDialog = new(TimeSpan.FromMilliseconds(160));
+    public static readonly Duration DurationNav = new(TimeSpan.FromMilliseconds(220));
 
     public static bool AnimationsEnabled => SystemParameters.ClientAreaAnimation;
 
@@ -82,6 +84,187 @@ internal static class FluentMotionHelper
             EasingFunction = CreateEaseOut(),
         };
         translate.BeginAnimation(TranslateTransform.YProperty, anim);
+    }
+
+    /// <summary>
+    /// Smoothly resizes the navigation rail column (220 ⇄ 56 DIP) with a CubicEase glide.
+    /// The base value is set to the target up front so an interrupted animation never snaps back.
+    /// </summary>
+    public static void AnimateNavWidth(ColumnDefinition column, double targetDip, bool animate, Action? onCompleted = null)
+    {
+        double fromDip = column.ActualWidth > 0 ? column.ActualWidth : column.Width.Value;
+        column.BeginAnimation(ColumnDefinition.WidthProperty, null);
+
+        if (!animate || !AnimationsEnabled || Math.Abs(fromDip - targetDip) < 0.5)
+        {
+            column.Width = new GridLength(targetDip);
+            onCompleted?.Invoke();
+            return;
+        }
+
+        column.Width = new GridLength(targetDip);
+        var anim = new GridLengthAnimation
+        {
+            From = new GridLength(fromDip),
+            To = new GridLength(targetDip),
+            Duration = DurationNav,
+            EasingFunction = CreateEaseOut(),
+            FillBehavior = FillBehavior.Stop,
+        };
+        anim.Completed += (_, _) =>
+        {
+            column.BeginAnimation(ColumnDefinition.WidthProperty, null);
+            column.Width = new GridLength(targetDip);
+            onCompleted?.Invoke();
+        };
+        column.BeginAnimation(ColumnDefinition.WidthProperty, anim);
+    }
+
+    /// <summary>
+    /// Animates a FrameworkElement's Width (used for the search box during rail collapse).
+    /// Pass animate:false during window resizing to keep resizing crisp.
+    /// </summary>
+    public static void AnimateWidth(FrameworkElement element, double targetDip, bool animate)
+    {
+        double fromDip = element.ActualWidth > 0 ? element.ActualWidth : element.Width;
+        element.BeginAnimation(FrameworkElement.WidthProperty, null);
+
+        if (!animate || !AnimationsEnabled || double.IsNaN(fromDip) || Math.Abs(fromDip - targetDip) < 0.5)
+        {
+            element.Width = targetDip;
+            return;
+        }
+
+        element.Width = targetDip;
+        var anim = new DoubleAnimation(fromDip, targetDip, DurationNav)
+        {
+            EasingFunction = CreateEaseOut(),
+            FillBehavior = FillBehavior.Stop,
+        };
+        element.BeginAnimation(FrameworkElement.WidthProperty, anim);
+    }
+
+    /// <summary>
+    /// Fades a navigation label out (then collapses it) or in (+10px slide from the icon).
+    /// A monotonically increasing token stored in Tag guards against stale Completed callbacks
+    /// when the user rapidly toggles the rail.
+    /// </summary>
+    public static void AnimateNavLabel(FrameworkElement label, bool show, bool animate, double slideDistance = 10.0)
+    {
+        label.BeginAnimation(UIElement.OpacityProperty, null);
+        var translate = EnsureTranslateTransform(label);
+        translate.BeginAnimation(TranslateTransform.XProperty, null);
+
+        int token = (label.Tag as int? ?? 0) + 1;
+        label.Tag = token;
+
+        if (!animate || !AnimationsEnabled)
+        {
+            label.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+            label.Opacity = 1.0;
+            translate.X = 0.0;
+            return;
+        }
+
+        var ease = CreateEaseOut();
+
+        if (show)
+        {
+            label.Visibility = Visibility.Visible;
+            label.Opacity = 0.0;
+            translate.X = -slideDistance;
+
+            var fade = new DoubleAnimation(0.0, 1.0, DurationNormal)
+            {
+                EasingFunction = ease,
+                FillBehavior = FillBehavior.Stop,
+            };
+            fade.Completed += (_, _) =>
+            {
+                if ((label.Tag as int?) != token) return;
+                label.BeginAnimation(UIElement.OpacityProperty, null);
+                translate.BeginAnimation(TranslateTransform.XProperty, null);
+                label.Opacity = 1.0;
+                translate.X = 0.0;
+            };
+
+            var slide = new DoubleAnimation(-slideDistance, 0.0, DurationNormal)
+            {
+                EasingFunction = ease,
+                FillBehavior = FillBehavior.Stop,
+            };
+
+            label.BeginAnimation(UIElement.OpacityProperty, fade);
+            translate.BeginAnimation(TranslateTransform.XProperty, slide);
+        }
+        else
+        {
+            var fade = new DoubleAnimation(label.Opacity, 0.0, DurationNormal)
+            {
+                EasingFunction = ease,
+                FillBehavior = FillBehavior.Stop,
+            };
+            fade.Completed += (_, _) =>
+            {
+                if ((label.Tag as int?) != token) return;
+                label.BeginAnimation(UIElement.OpacityProperty, null);
+                translate.BeginAnimation(TranslateTransform.XProperty, null);
+                label.Opacity = 1.0;
+                translate.X = 0.0;
+                label.Visibility = Visibility.Collapsed;
+            };
+
+            var slide = new DoubleAnimation(0.0, -slideDistance, DurationNormal)
+            {
+                EasingFunction = ease,
+                FillBehavior = FillBehavior.Stop,
+            };
+
+            label.BeginAnimation(UIElement.OpacityProperty, fade);
+            translate.BeginAnimation(TranslateTransform.XProperty, slide);
+        }
+    }
+
+    /// <summary>Animates a control's Padding (nav item horizontal inset 12 → 0).</summary>
+    public static void AnimateNavItemPadding(Control item, Thickness target, bool animate)
+    {
+        var from = item.Padding;
+        item.BeginAnimation(Control.PaddingProperty, null);
+
+        if (!animate || !AnimationsEnabled)
+        {
+            item.Padding = target;
+            return;
+        }
+
+        item.Padding = target;
+        var anim = new ThicknessAnimation(from, target, DurationNav)
+        {
+            EasingFunction = CreateEaseOut(),
+            FillBehavior = FillBehavior.Stop,
+        };
+        item.BeginAnimation(Control.PaddingProperty, anim);
+    }
+
+    /// <summary>Animates an element's Margin (nav host inset 8 → 4).</summary>
+    public static void AnimateMargin(FrameworkElement element, Thickness target, bool animate)
+    {
+        var from = element.Margin;
+        element.BeginAnimation(FrameworkElement.MarginProperty, null);
+
+        if (!animate || !AnimationsEnabled)
+        {
+            element.Margin = target;
+            return;
+        }
+
+        element.Margin = target;
+        var anim = new ThicknessAnimation(from, target, DurationNav)
+        {
+            EasingFunction = CreateEaseOut(),
+            FillBehavior = FillBehavior.Stop,
+        };
+        element.BeginAnimation(FrameworkElement.MarginProperty, anim);
     }
 
     /// <summary>
