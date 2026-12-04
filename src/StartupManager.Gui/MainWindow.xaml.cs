@@ -1,9 +1,11 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using StartupManager.Core;
 using StartupManager.Core.Models;
+using StartupManager.Core.Security;
 
 namespace StartupManager.Gui;
 
@@ -298,6 +300,24 @@ public partial class MainWindow : Window
     private StartupEntry? Selected => Grid.SelectedItem as StartupEntry
         ?? DelayGrid.SelectedItem as StartupEntry;
 
+    private IReadOnlyList<StartupEntry> SelectedEntries
+    {
+        get
+        {
+            if (StartupPage.Visibility == Visibility.Visible)
+            {
+                var list = Grid.SelectedItems.Cast<StartupEntry>().ToList();
+                if (list.Count == 0 && Grid.SelectedItem is StartupEntry one)
+                    list.Add(one);
+                return list;
+            }
+
+            return DelayGrid.SelectedItem is StartupEntry delayed
+                ? new[] { delayed }
+                : Array.Empty<StartupEntry>();
+        }
+    }
+
     private void Nav_OnSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (NavList.SelectedItem is not System.Windows.Controls.ListBoxItem item) return;
@@ -400,6 +420,37 @@ public partial class MainWindow : Window
         }
     }
     private void OnRefresh(object sender, RoutedEventArgs e) => _vm.Refresh();
+
+    private void OnToggleSearch(object sender, RoutedEventArgs e)
+    {
+        if (SearchHost.Visibility == Visibility.Visible)
+        {
+            SearchHost.Visibility = Visibility.Collapsed;
+            _vm.FilterText = "";
+        }
+        else
+        {
+            SearchHost.Visibility = Visibility.Visible;
+            SearchBox.Focus();
+        }
+    }
+
+    private void SearchBox_OnKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key != System.Windows.Input.Key.Escape) return;
+        _vm.FilterText = "";
+        SearchHost.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+    }
+
+    private void OnToggleFilter(object sender, RoutedEventArgs e)
+        => FilterPopup.IsOpen = !FilterPopup.IsOpen;
+
+    private void OnClearFilters(object sender, RoutedEventArgs e)
+    {
+        _vm.ClearFilters();
+        FilterPopup.IsOpen = false;
+    }
     private void OnExit(object sender, RoutedEventArgs e) => ReallyExit();
     private void OnAbout(object sender, RoutedEventArgs e)
         => new AboutWindow { Owner = this }.ShowDialog();
@@ -460,28 +511,82 @@ public partial class MainWindow : Window
         var dep = (e.OriginalSource as DependencyObject);
         while (dep is not null and not DataGridRow)
             dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
-        if (dep is DataGridRow row)
-            row.IsSelected = true;
+
+        if (dep is not DataGridRow row) return;
+        if (row.IsSelected) return; // keep an existing multi-selection intact
+
+        Grid.SelectedItems.Clear();
+        row.IsSelected = true;
+    }
+
+    private void GridMenu_OnOpened(object sender, RoutedEventArgs e)
+    {
+        var entries = SelectedEntries;
+        var readOnly = entries.Count == 0 || entries.Any(x => x.IsReadOnly);
+
+        EnableMenuItem.IsEnabled = !readOnly && entries.Any(x => !x.Enabled);
+        DisableMenuItem.IsEnabled = !readOnly && entries.Any(x => x.Enabled);
+        RemoveMenuItem.IsEnabled = !readOnly;
+
+        var first = entries.FirstOrDefault();
+        var systemTool = entries.Count == 1 && first is not null &&
+                         (first.Location is EntryLocation.ScheduledTask or EntryLocation.Service);
+        SystemToolMenuItem.Visibility = systemTool ? Visibility.Visible : Visibility.Collapsed;
+        SystemToolSeparator.Visibility = systemTool ? Visibility.Visible : Visibility.Collapsed;
+        SystemToolMenuItem.Header = first?.Location == EntryLocation.ScheduledTask
+            ? "打开任务计划程序"
+            : "打开服务管理器";
     }
 
     private void OnEnable(object sender, RoutedEventArgs e)
     {
-        if (Selected is null) return;
-        if (!Selected.Enabled) _vm.Toggle(Selected);
+        var entries = SelectedEntries;
+        if (entries.Count == 0) return;
+
+        var targets = entries.Where(x => !x.IsReadOnly && !x.Enabled).ToList();
+        if (targets.Count == 0)
+        {
+            _vm.Status = entries.Any(x => x.IsReadOnly)
+                ? "所选包含只读项（服务/计划任务），无法在此修改。"
+                : "所选启动项已是启用状态。";
+            return;
+        }
+
+        _vm.SetEnabled(targets, true);
     }
 
     private void OnDisable(object sender, RoutedEventArgs e)
     {
-        if (Selected is null) return;
-        if (Selected.Enabled) _vm.Toggle(Selected);
+        var entries = SelectedEntries;
+        if (entries.Count == 0) return;
+
+        var targets = entries.Where(x => !x.IsReadOnly && x.Enabled).ToList();
+        if (targets.Count == 0)
+        {
+            _vm.Status = entries.Any(x => x.IsReadOnly)
+                ? "所选包含只读项（服务/计划任务），无法在此修改。"
+                : "所选启动项已是禁用状态。";
+            return;
+        }
+
+        _vm.SetEnabled(targets, false);
     }
 
     private void OnRemove(object sender, RoutedEventArgs e)
     {
-        if (Selected is null) return;
-        if (MessageBox.Show($"确定要删除 “{Selected.Name}” 吗？", "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question)
+        var targets = SelectedEntries.Where(x => !x.IsReadOnly).ToList();
+        if (targets.Count == 0)
+        {
+            _vm.Status = "所选启动项均为只读，无法删除。";
+            return;
+        }
+
+        var message = targets.Count == 1
+            ? $"确定要删除 “{targets[0].Name}” 吗？"
+            : $"确定要删除选中的 {targets.Count} 项吗？";
+        if (MessageBox.Show(message, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question)
             == MessageBoxResult.Yes)
-            _vm.Remove(Selected);
+            _vm.Remove(targets);
     }
 
     private void OnOpenLocation(object sender, RoutedEventArgs e)
@@ -508,10 +613,169 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnOpenSystemTool(object sender, RoutedEventArgs e)
+    {
+        if (Selected is null) return;
+        var tool = Selected.Location switch
+        {
+            EntryLocation.ScheduledTask => "taskschd.msc",
+            EntryLocation.Service => "services.msc",
+            _ => null,
+        };
+        if (tool is null) return;
+
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = tool,
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message, "无法打开系统工具", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnInspectEntry(object sender, RoutedEventArgs e)
+    {
+        if (Selected is null) return;
+
+        var sig = SignatureVerifier.Verify(Selected.FilePath);
+        var status = sig.Status switch
+        {
+            SignatureStatus.Valid => "有效",
+            SignatureStatus.Invalid => "无效",
+            SignatureStatus.Unsigned => "未检测到嵌入式签名（系统文件可能使用目录签名）",
+            _ => "无法验证",
+        };
+
+        var delay = StartupImpact.EstimateLogonDelaySeconds(Selected.FilePath);
+        var delayText = delay is int seconds ? $"{seconds} 秒" : "未知（进程未运行或无法读取）";
+
+        MessageBox.Show(
+            $"名称：{Selected.Name}\n" +
+            $"位置：{Selected.LocationText}\n" +
+            $"文件：{Selected.FilePath ?? "（无）"}\n" +
+            $"签名：{status}\n" +
+            $"发布者：{sig.Publisher ?? "（未知）"}\n" +
+            $"本次登录后启动耗时：{delayText}\n" +
+            (string.IsNullOrEmpty(sig.Error) ? "" : $"详情：{sig.Error}"),
+            "启动项信息", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
     private void Grid_OnDoubleClick(object sender, RoutedEventArgs e)
     {
         if (Selected is null) return;
+        if (Selected.IsReadOnly)
+        {
+            _vm.Status = "只读项（服务/计划任务），请使用右侧菜单打开系统工具修改。";
+            return;
+        }
         _vm.Toggle(Selected);
+    }
+
+    private void OnExportSnapshot(object sender, RoutedEventArgs e)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "导出启动项快照",
+            Filter = "启动项快照 (*.json)|*.json",
+            FileName = $"startup-snapshot-{DateTime.Now:yyyyMMdd-HHmm}.json",
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        var path = dlg.FileName;
+        _vm.Status = "正在导出快照…";
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                _vm.ExportSnapshot(path);
+                Dispatcher.BeginInvoke(new Action(() =>
+                    _vm.Status = $"已导出快照：{path}"));
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    MessageBox.Show(ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    _vm.Status = "导出快照失败";
+                }));
+            }
+        });
+    }
+
+    private void OnRestoreSnapshot(object sender, RoutedEventArgs e)
+    {
+        var dlg = new OpenFileDialog
+        {
+            Title = "从快照恢复",
+            Filter = "启动项快照 (*.json)|*.json|所有文件 (*.*)|*.*",
+        };
+        if (dlg.ShowDialog() != true) return;
+
+        if (MessageBox.Show(
+                "恢复只会修改仍然存在的启动项状态，不会重建已删除的项。\n确定继续吗？",
+                "从快照恢复", MessageBoxButton.YesNo, MessageBoxImage.Question)
+            != MessageBoxResult.Yes)
+            return;
+
+        var path = dlg.FileName;
+        _vm.Status = "正在恢复快照…";
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            try
+            {
+                var result = _vm.RestoreSnapshot(path);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _vm.Refresh();
+                    var text = $"共 {result.Total} 项，变更 {result.Changed}，未变 {result.Unchanged}，" +
+                               $"缺失 {result.Missing}，失败 {result.Failed}";
+                    if (result.Errors.Count > 0)
+                        text += "\n\n" + string.Join("\n", result.Errors.Take(8));
+                    MessageBox.Show(text, "恢复完成", MessageBoxButton.OK, MessageBoxImage.Information);
+                }));
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    MessageBox.Show(ex.Message, "恢复失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    _vm.Status = "恢复快照失败";
+                }));
+            }
+        });
+    }
+
+    private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            SearchHost.Visibility = Visibility.Visible;
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F5)
+        {
+            _vm.Refresh();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Delete &&
+            StartupPage.Visibility == Visibility.Visible &&
+            Keyboard.FocusedElement is not TextBox &&
+            Grid.SelectedItems.Count > 0)
+        {
+            OnRemove(this, e);
+            e.Handled = true;
+        }
     }
 
     private void OnAdd(object sender, RoutedEventArgs e)

@@ -24,6 +24,13 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 管理员子进程：只执行一次启用/禁用，不创建主窗口，也不参与单实例检查。
+        if (e.Args.Length >= 1 && ElevationHelper.IsApplyCommand(e.Args[0]))
+        {
+            Environment.Exit(ElevationHelper.Apply(e.Args));
+            return;
+        }
+
         // Apply the branded icon to every window, including dialogs and prompts.
         _appIcon = LoadAppIcon();
         EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,

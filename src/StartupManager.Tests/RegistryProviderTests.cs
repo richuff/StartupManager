@@ -59,6 +59,52 @@ public class RegistryProviderTests
         }
     }
 
+    [Fact]
+    public void Enabling_clears_startup_approved_disabled_record()
+    {
+        if (!CanWriteTestRoot())
+            Assert.Skip("当前执行环境限制了 HKCU 写入，跳过注册表往返测试。");
+
+        var subKey = $@"Software\StartupManagerTests\{Guid.NewGuid():N}";
+        var approvedSubKey = subKey + @"\StartupApproved";
+
+        try
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(subKey))
+            {
+                key.SetValue("ApprovedApp", @"C:\Windows\notepad.exe");
+            }
+
+            using (var approved = Registry.CurrentUser.CreateSubKey(approvedSubKey))
+            {
+                // 0x03 = disabled in Task Manager.
+                approved.SetValue("ApprovedApp",
+                    new byte[] { 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+                    RegistryValueKind.Binary);
+            }
+
+            using var approvedWritable = Registry.CurrentUser.OpenSubKey(approvedSubKey, writable: true);
+            var provider = new RegistryStartupProvider(
+                Registry.CurrentUser, subKey, EntryLocation.CurrentUserRun,
+                isRunOnce: false, startupApprovedKey: approvedWritable);
+
+            var entry = Assert.Single(provider.Enumerate(), e => e.Name == "ApprovedApp");
+            Assert.False(entry.Enabled);
+
+            provider.SetEnabled(entry, enabled: true);
+
+            var enabled = Assert.Single(provider.Enumerate(), e => e.Name == "ApprovedApp");
+            Assert.True(enabled.Enabled);
+
+            using var check = Registry.CurrentUser.OpenSubKey(approvedSubKey);
+            Assert.Null(check!.GetValue("ApprovedApp"));
+        }
+        finally
+        {
+            Registry.CurrentUser.DeleteSubKeyTree(subKey, throwOnMissingSubKey: false);
+        }
+    }
+
     private static bool CanWriteTestRoot()
     {
         try

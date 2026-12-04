@@ -2,9 +2,9 @@
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
   <assemblyIdentity version="1.0.0.0" name="StartupManager.Gui.app" />
 
-  <!-- Explicitly asInvoker: this app must NOT trigger a UAC elevation prompt.
-       Only HKLM / all-users-startup changes need admin, and those are attempted
-       only when the user runs the program elevated on purpose. -->
+  <!-- Explicitly asInvoker: the GUI must NOT prompt for UAC at startup.
+       HKLM / all-users-startup changes are applied by an on-demand elevated
+       child process (Verb="runas") so normal per-user usage stays prompt-free. -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">

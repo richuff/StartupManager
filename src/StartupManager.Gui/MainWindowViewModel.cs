@@ -19,6 +19,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
     private string _status = "";
     private bool _isBusy;
     private bool _delayedSelfStarterOn;
+    private int _refreshVersion;
 
     // Source collection (unsorted / unfiltered). The grid binds to EntriesView.
     private readonly ObservableCollection<StartupEntry> _allEntries = new();
@@ -26,6 +27,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
     public ObservableCollection<StartupEntry> DelayedEntries { get; } = new();
     public ObservableCollection<string> Locations { get; } = new();
     public ObservableCollection<string> LocationFilters { get; } = new();
+    public ObservableCollection<string> EnabledFilters { get; } = new() { "全部", "已启用", "已禁用" };
 
     // ---- sort / filter state ----
     private string _sortColumn = "Name";
@@ -49,19 +51,49 @@ public class MainWindowViewModel : INotifyPropertyChanged
     public string FilterText
     {
         get => _filterText;
-        set { _filterText = value; OnPropertyChanged(); ApplyFilter(); }
+        set
+        {
+            _filterText = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveFilter));
+            ApplyFilter();
+        }
     }
 
     public string FilterLocation
     {
         get => _filterLocation;
-        set { _filterLocation = value; OnPropertyChanged(); ApplyFilter(); }
+        set
+        {
+            _filterLocation = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveFilter));
+            ApplyFilter();
+        }
     }
 
     public string FilterEnabled
     {
         get => _filterEnabled;
-        set { _filterEnabled = value; OnPropertyChanged(); ApplyFilter(); }
+        set
+        {
+            _filterEnabled = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasActiveFilter));
+            ApplyFilter();
+        }
+    }
+
+    public bool HasActiveFilter =>
+        !string.IsNullOrWhiteSpace(_filterText) ||
+        _filterLocation != "全部" ||
+        _filterEnabled != "全部";
+
+    public void ClearFilters()
+    {
+        FilterText = "";
+        FilterLocation = "全部";
+        FilterEnabled = "全部";
     }
 
     public int VisibleCount => EntriesView.Cast<object>().Count();
@@ -212,7 +244,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         if (obj is not StartupEntry e) return false;
 
         if (_filterLocation != "全部" &&
-            e.Location.ToString() != _filterLocation)
+            e.LocationText != _filterLocation)
             return false;
 
         if (_filterEnabled == "已启用" && !e.Enabled) return false;
@@ -238,49 +270,158 @@ public class MainWindowViewModel : INotifyPropertyChanged
 
     public void Refresh()
     {
+        var version = ++_refreshVersion;
         IsBusy = true;
-        try
+        Status = "正在刷新…";
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null)
         {
-            _allEntries.Clear();
-            foreach (var e in _service.GetAllEntries())
-                _allEntries.Add(e);
+            ApplyRefresh(version, _service.GetAllEntries(), _service.IsDelayedSelfStarterInstalled());
+            return;
+        }
 
-            Locations.Clear();
-            foreach (var loc in Enum.GetNames<EntryLocation>())
-                Locations.Add(loc);
+        // 服务/计划任务枚举较慢，放到后台线程，避免启动和每次切换后 UI 冻结。
+        Task.Run(() =>
+        {
+            try
+            {
+                var entries = _service.GetAllEntries();
+                var selfStarter = _service.IsDelayedSelfStarterInstalled();
+                dispatcher.BeginInvoke(new Action(() => ApplyRefresh(version, entries, selfStarter)));
+            }
+            catch (Exception ex)
+            {
+                dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (version != _refreshVersion) return;
+                    IsBusy = false;
+                    Status = $"刷新出错：{ex.Message}";
+                }));
+            }
+        });
+    }
 
-            LocationFilters.Clear();
+    private void ApplyRefresh(int version, IReadOnlyList<StartupEntry> entries, bool selfStarter)
+    {
+        if (version != _refreshVersion) return;
+
+        _allEntries.Clear();
+        foreach (var e in entries)
+            _allEntries.Add(e);
+
+        Locations.Clear();
+        foreach (var loc in Enum.GetNames<EntryLocation>())
+            Locations.Add(loc);
+
+        if (LocationFilters.Count == 0)
+        {
             LocationFilters.Add("全部");
-            foreach (var loc in Enum.GetNames<EntryLocation>())
-                LocationFilters.Add(loc);
-
-            var s = _service.ComputeStats();
-            Status = $"共 {s.Total} 项 · 启用 {s.Enabled} · 禁用 {s.Disabled} · 延迟 {s.DelayedCount} · 系统运行 {Format(s.Uptime)}"
-                     + (IsAdmin ? "" : " · 注意：非管理员，HKLM/公共文件夹不可写");
-
-            DelayedEntries.Clear();
-            foreach (var e in _allEntries.Where(e => e.Location == EntryLocation.Delayed))
-                DelayedEntries.Add(e);
-
-            DelayedSelfStarterOn = _service.IsDelayedSelfStarterInstalled();
-            ApplyFilter();
+            foreach (var loc in Enum.GetValues<EntryLocation>())
+                LocationFilters.Add(loc.Describe());
         }
-        catch (Exception ex)
+
+        var s = BuildStats(entries);
+        Status = $"共 {s.Total} 项 · 启用 {s.Enabled} · 禁用 {s.Disabled} · 延迟 {s.DelayedCount} · 系统运行 {Format(s.Uptime)}"
+                 + (IsAdmin ? "" : " · 注意：非管理员，HKLM/公共文件夹不可写");
+
+        DelayedEntries.Clear();
+        foreach (var e in entries.Where(e => e.Location == EntryLocation.Delayed))
+            DelayedEntries.Add(e);
+
+        DelayedSelfStarterOn = selfStarter;
+        IsBusy = false;
+        ApplyFilter();
+    }
+
+    private static StartupStats BuildStats(IReadOnlyList<StartupEntry> entries)
+    {
+        var perLocation = new Dictionary<EntryLocation, LocationStat>();
+        foreach (var e in entries)
         {
-            Status = $"刷新出错：{ex.Message}";
+            if (!perLocation.TryGetValue(e.Location, out var stat))
+            {
+                stat = new LocationStat();
+                perLocation[e.Location] = stat;
+            }
+            stat.Total++;
+            if (e.Enabled) stat.Enabled++;
         }
-        finally
+
+        return new StartupStats
         {
-            IsBusy = false;
-        }
+            Total = entries.Count,
+            Enabled = entries.Count(e => e.Enabled),
+            Disabled = entries.Count(e => !e.Enabled),
+            DelayedCount = entries.Count(e => e.Location == EntryLocation.Delayed),
+            Uptime = TimeSpan.FromMilliseconds(Environment.TickCount64),
+            PerLocation = perLocation,
+        };
+    }
+
+    /// <summary>导出当前启用状态快照（在后台线程调用）。</summary>
+    public void ExportSnapshot(string path)
+        => new SnapshotService(_service).Save(path);
+
+    /// <summary>从快照恢复启用状态（在后台线程调用；内部切到 STA 以兼容启动文件夹 COM）。</summary>
+    public SnapshotRestoreResult RestoreSnapshot(string path)
+    {
+        SnapshotRestoreResult? result = null;
+        Exception? error = null;
+
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                var snapshots = new SnapshotService(_service);
+                result = snapshots.Restore(snapshots.Load(path));
+            }
+            catch (Exception ex)
+            {
+                error = ex;
+            }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (error is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+
+        return result!;
     }
 
     public void Toggle(StartupEntry entry)
     {
+        var target = !entry.Enabled;
+
+        // HKLM / 公共启动文件夹需要管理员：主动弹 UAC，由管理员子进程完成这一次修改。
+        if (ElevationHelper.RequiresElevation(entry.Location) && !ElevationHelper.IsElevated)
+        {
+            var result = ElevationHelper.SetEnabledElevated(entry, target);
+            if (result.Cancelled)
+            {
+                Status = "已取消管理员授权，启动项未修改。";
+                return;
+            }
+
+            if (!result.Success)
+            {
+                MessageBox.Show(result.Error ?? "管理员操作失败。", "操作失败",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                Status = result.Error ?? "操作失败";
+                return;
+            }
+
+            Status = $"已{(target ? "启用" : "禁用")}：{entry.Name}（管理员权限）";
+            Refresh();
+            return;
+        }
+
         try
         {
-            _service.SetEnabled(entry, !entry.Enabled);
-            Status = $"已{(entry.Enabled ? "禁用" : "启用")}：{entry.Name}";
+            _service.SetEnabled(entry, target);
+            Status = $"已{(target ? "启用" : "禁用")}：{entry.Name}";
             Refresh();
         }
         catch (Exception ex)
@@ -303,6 +444,132 @@ public class MainWindowViewModel : INotifyPropertyChanged
             MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
             Status = ex.Message;
         }
+    }
+
+    /// <summary>批量启用/禁用；需要管理员的项合并成一次 UAC。</summary>
+    public void SetEnabled(IReadOnlyList<StartupEntry> entries, bool enabled)
+    {
+        var targets = entries
+            .Where(e => !e.IsReadOnly && e.Enabled != enabled)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            Status = "所选启动项已是目标状态，无需修改。";
+            return;
+        }
+
+        var admin = targets.Where(e => ElevationHelper.RequiresElevation(e.Location)).ToList();
+        var normal = targets.Where(e => !ElevationHelper.RequiresElevation(e.Location)).ToList();
+        var errors = new List<string>();
+
+        if (admin.Count > 0)
+        {
+            if (ElevationHelper.IsElevated)
+            {
+                foreach (var entry in admin)
+                {
+                    try { _service.SetEnabled(entry, enabled); }
+                    catch (Exception ex) { errors.Add($"{entry.Name}：{ex.Message}"); }
+                }
+            }
+            else
+            {
+                var result = ElevationHelper.SetEnabledBatchElevated(admin, enabled);
+                if (result.Cancelled)
+                {
+                    Status = "已取消管理员授权，所选启动项未修改。";
+                    return;
+                }
+                if (!result.Success)
+                {
+                    MessageBox.Show(result.Error ?? "管理员操作失败。", "操作失败",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Status = result.Error ?? "操作失败";
+                    return;
+                }
+            }
+        }
+
+        foreach (var entry in normal)
+        {
+            try { _service.SetEnabled(entry, enabled); }
+            catch (Exception ex) { errors.Add($"{entry.Name}：{ex.Message}"); }
+        }
+
+        if (errors.Count > 0)
+        {
+            MessageBox.Show(string.Join("\n", errors), "部分操作失败",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            Status = $"已{(enabled ? "启用" : "禁用")} {targets.Count - errors.Count} 项，失败 {errors.Count} 项";
+        }
+        else
+        {
+            Status = $"已{(enabled ? "启用" : "禁用")} {targets.Count} 项";
+        }
+
+        Refresh();
+    }
+
+    /// <summary>批量删除；需要管理员的项合并成一次 UAC。</summary>
+    public void Remove(IReadOnlyList<StartupEntry> entries)
+    {
+        var targets = entries.Where(e => !e.IsReadOnly).ToList();
+        if (targets.Count == 0)
+        {
+            Status = "所选启动项均为只读，无法删除。";
+            return;
+        }
+
+        var admin = targets.Where(e => ElevationHelper.RequiresElevation(e.Location)).ToList();
+        var normal = targets.Where(e => !ElevationHelper.RequiresElevation(e.Location)).ToList();
+        var errors = new List<string>();
+
+        if (admin.Count > 0)
+        {
+            if (ElevationHelper.IsElevated)
+            {
+                foreach (var entry in admin)
+                {
+                    try { _service.Remove(entry); }
+                    catch (Exception ex) { errors.Add($"{entry.Name}：{ex.Message}"); }
+                }
+            }
+            else
+            {
+                var result = ElevationHelper.RemoveBatchElevated(admin);
+                if (result.Cancelled)
+                {
+                    Status = "已取消管理员授权，所选启动项未删除。";
+                    return;
+                }
+                if (!result.Success)
+                {
+                    MessageBox.Show(result.Error ?? "管理员操作失败。", "删除失败",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    Status = result.Error ?? "删除失败";
+                    return;
+                }
+            }
+        }
+
+        foreach (var entry in normal)
+        {
+            try { _service.Remove(entry); }
+            catch (Exception ex) { errors.Add($"{entry.Name}：{ex.Message}"); }
+        }
+
+        if (errors.Count > 0)
+        {
+            MessageBox.Show(string.Join("\n", errors), "部分删除失败",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            Status = $"已删除 {targets.Count - errors.Count} 项，失败 {errors.Count} 项";
+        }
+        else
+        {
+            Status = $"已删除 {targets.Count} 项";
+        }
+
+        Refresh();
     }
 
     public void Add(string name, string command, EntryLocation location, bool enabled)

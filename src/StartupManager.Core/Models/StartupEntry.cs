@@ -34,6 +34,9 @@ public class StartupEntry
     /// <summary>Human-readable (Chinese) description of the entry's location.</summary>
     public string LocationText => Location.Describe();
 
+    /// <summary>Scheduled tasks and services are shown for completeness but cannot be changed here.</summary>
+    public bool IsReadOnly => Location is EntryLocation.ScheduledTask or EntryLocation.Service;
+
     public static string MakeId(EntryLocation location, string name) => $"{location}|{name}";
 
     /// <summary>Attempt to resolve the company name from the target file.</summary>

@@ -91,9 +91,22 @@ public class StartupService
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
-            return baseKey.OpenSubKey(
-                $@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{subKey}",
-                writable: false);
+            var path = $@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{subKey}";
+
+            // Task Manager keeps its enable/disable record in this key. It must be opened
+            // writable, otherwise "enable" can move the value back to Run but the stale
+            // 0x03 record keeps the entry looking disabled forever.
+            try
+            {
+                var writable = baseKey.OpenSubKey(path, writable: true);
+                if (writable is not null) return writable;
+            }
+            catch
+            {
+                // Fall through to a read-only view (e.g. HKLM without elevation).
+            }
+
+            return baseKey.OpenSubKey(path, writable: false);
         }
         catch
         {

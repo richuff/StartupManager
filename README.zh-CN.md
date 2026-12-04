@@ -163,13 +163,15 @@ stdout 只输出协议帧（每行一个 JSON 对象），诊断信息走 stderr
 - `tools/list` / `tools/call`
 - `resources/list` / `resources/templates/list` / `prompts/list`（返回空列表，供新版客户端探测）
 
-### 工具清单（22 个）
+### 工具清单（24 个）
 
 | 工具 | 作用 |
 | --- | --- |
 | `list_startup_entries` | 列出全部启动项 |
 | `get_startup_entry` | 查询单个启动项（按 id 或 name+location） |
 | `inspect_entry` | 签名状态、发布者、本次登录后的启动耗时 |
+| `export_snapshot` | 导出启用状态快照到 JSON |
+| `restore_snapshot` | 从快照恢复（需 `confirm=true`） |
 | `add_startup_entry` | 新增启动项（指定 location） |
 | `remove_startup_entry` | 删除启动项（需 `confirm=true`） |
 | `set_startup_enabled` | 启用 / 禁用启动项 |

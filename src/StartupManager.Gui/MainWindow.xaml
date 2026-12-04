@@ -8,6 +8,7 @@
         TextOptions.TextRenderingMode="Grayscale"
         TextOptions.TextFormattingMode="Display"
         SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_OnPreviewKeyDown"
         StateChanged="MainWindow_StateChanged">
 
     <!-- 方案 2：WindowChrome 去掉原生标题栏视觉，保留系统缩放与边缘拖拽 -->
@@ -33,6 +34,9 @@
                         <MenuItem Header="编辑">
                             <MenuItem Header="刷新" Tag="↻" Style="{StaticResource GlyphMenuItem}" Click="OnRefresh"/>
                             <MenuItem Header="新建启动项" Tag="＋" Style="{StaticResource GlyphMenuItem}" Click="OnAdd"/>
+                            <Separator Style="{StaticResource MenuSeparator}"/>
+                            <MenuItem Header="导出启动项快照…" Tag="⇩" Style="{StaticResource GlyphMenuItem}" Click="OnExportSnapshot"/>
+                            <MenuItem Header="从快照恢复…" Tag="⇧" Style="{StaticResource GlyphMenuItem}" Click="OnRestoreSnapshot"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
                             <MenuItem Header="退出程序" Tag="✕" Style="{StaticResource GlyphMenuItem}" Click="OnExit"/>
                         </MenuItem>
@@ -149,22 +153,166 @@
         <Grid>
             <!-- ===== 启动项 page ===== -->
             <DockPanel x:Name="StartupPage" LastChildFill="True">
+                <Border DockPanel.Dock="Top" Background="{StaticResource Panel}"
+                        BorderBrush="{StaticResource Border}" BorderThickness="0,0,0,1" Padding="14,6">
+                    <Grid>
+                        <TextBlock Text="{Binding VisibleCount, StringFormat=共 {0} 项}"
+                                   Foreground="{StaticResource Sub}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Border x:Name="SearchHost" Visibility="Collapsed" Width="230" Height="30"
+                                    Margin="0,0,6,0" Background="{StaticResource AppBg}"
+                                    BorderBrush="{StaticResource Border}" BorderThickness="1"
+                                    CornerRadius="8" Padding="9,0">
+                                <Grid>
+                                    <TextBox x:Name="SearchBox" BorderThickness="0" Background="Transparent"
+                                             VerticalAlignment="Center" Foreground="{StaticResource Txt}"
+                                             Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                             KeyDown="SearchBox_OnKeyDown"/>
+                                    <TextBlock Text="搜索名称、命令或发行者" Foreground="{StaticResource Sub}"
+                                               IsHitTestVisible="False" VerticalAlignment="Center" Margin="2,0,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </Border>
+                            <Button x:Name="SearchBtn" Style="{StaticResource IconBtn}" ToolTip="搜索"
+                                    Click="OnToggleSearch">
+                                <Path Width="15" Height="15" Stretch="Uniform" Fill="Transparent"
+                                      Data="M6.5,1.5 A5,5 0 1 1 6.5,11.5 A5,5 0 1 1 6.5,1.5 M10.2,10.2 L14,14"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                            </Button>
+                            <Button x:Name="FilterBtn" Style="{StaticResource IconBtn}" ToolTip="筛选"
+                                    Click="OnToggleFilter">
+                                <Grid Width="16" Height="16">
+                                    <Path Stretch="Uniform" Fill="Transparent"
+                                          Data="M1.5,2.5 H13.5 L8.8,8.2 V12.5 L6.2,13.5 V8.2 Z"
+                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                          StrokeThickness="1.3" StrokeLineJoin="Round"/>
+                                    <Ellipse Width="6" Height="6" Fill="{StaticResource Primary}"
+                                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
+                                             Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVisCv}}"/>
+                                </Grid>
+                            </Button>
+                            <Popup x:Name="FilterPopup" PlacementTarget="{Binding ElementName=FilterBtn}"
+                                   Placement="Bottom" StaysOpen="False" AllowsTransparency="True"
+                                   PopupAnimation="Fade" VerticalOffset="4">
+                                <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Border}"
+                                        BorderThickness="1" CornerRadius="10" Padding="12" Width="220"
+                                        Margin="0,0,10,10">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="18" ShadowDepth="2" Opacity="0.16" Color="#1F2329"/>
+                                    </Border.Effect>
+                                    <StackPanel>
+                                        <TextBlock Text="位置" Foreground="{StaticResource Sub}" FontSize="12"/>
+                                        <ComboBox ItemsSource="{Binding LocationFilters}"
+                                                  SelectedItem="{Binding FilterLocation}" Margin="0,6,0,12"/>
+                                        <TextBlock Text="状态" Foreground="{StaticResource Sub}" FontSize="12"/>
+                                        <ComboBox ItemsSource="{Binding EnabledFilters}"
+                                                  SelectedItem="{Binding FilterEnabled}" Margin="0,6,0,0"/>
+                                        <Button Content="清除筛选" Style="{StaticResource QuietBtn}"
+                                                HorizontalAlignment="Stretch" Margin="0,12,0,0"
+                                                Click="OnClearFilters"/>
+                                    </StackPanel>
+                                </Border>
+                            </Popup>
+                            <Button Style="{StaticResource IconBtn}" ToolTip="刷新" Click="OnRefresh">
+                                <Path Width="15" Height="15" Stretch="Uniform" Fill="Transparent"
+                                      Data="M13.6,2.4 A6.4,6.4 0 1 0 14.4,8 M13.6,2.4 V6.2 H9.8"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeLineJoin="Round"/>
+                            </Button>
+                            <Button Style="{StaticResource IconBtn}" ToolTip="新建启动项" Click="OnAdd">
+                                <Path Width="15" Height="15" Stretch="Uniform" Fill="Transparent"
+                                      Data="M7.5,2 V13 M2,7.5 H13"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                      StrokeThickness="1.4" StrokeStartLineCap="Round"/>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
                 <DataGrid x:Name="Grid" AutoGenerateColumns="False" IsReadOnly="True"
-                          SelectionMode="Single" SelectionUnit="FullRow" ClipboardCopyMode="None"
+                          SelectionMode="Extended" SelectionUnit="FullRow" ClipboardCopyMode="None"
                           ItemsSource="{Binding EntriesView}"
                           MouseDoubleClick="Grid_OnDoubleClick"
                           PreviewMouseRightButtonDown="Grid_PreviewMouseRightButtonDown"
                           Sorting="Grid_OnSorting"
-                          ScrollViewer.VerticalScrollBarVisibility="Hidden"
-                          ScrollViewer.HorizontalScrollBarVisibility="Hidden">
+                          ScrollViewer.VerticalScrollBarVisibility="Auto"
+                          ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <DataGrid.Resources>
+                        <!-- 细窄、低对比度的滚动条：只在需要时出现，不抢视觉 -->
+                        <Style TargetType="{x:Type ScrollBar}">
+                            <Setter Property="Width" Value="7"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                                        <Grid Background="Transparent">
+                                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                                <Track.DecreaseRepeatButton>
+                                                    <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False">
+                                                        <RepeatButton.Template>
+                                                            <ControlTemplate TargetType="RepeatButton">
+                                                                <Border Background="Transparent"/>
+                                                            </ControlTemplate>
+                                                        </RepeatButton.Template>
+                                                    </RepeatButton>
+                                                </Track.DecreaseRepeatButton>
+                                                <Track.Thumb>
+                                                    <Thumb>
+                                                        <Thumb.Template>
+                                                            <ControlTemplate TargetType="Thumb">
+                                                                <Border x:Name="ThumbBd" Background="#2E1F2329"
+                                                                        CornerRadius="3" Margin="1,2"/>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="ThumbBd" Property="Background" Value="#551F2329"/>
+                                                                    </Trigger>
+                                                                    <Trigger Property="IsDragging" Value="True">
+                                                                        <Setter TargetName="ThumbBd" Property="Background" Value="#771F2329"/>
+                                                                    </Trigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Thumb.Template>
+                                                    </Thumb>
+                                                </Track.Thumb>
+                                                <Track.IncreaseRepeatButton>
+                                                    <RepeatButton Command="ScrollBar.PageDownCommand" Focusable="False">
+                                                        <RepeatButton.Template>
+                                                            <ControlTemplate TargetType="RepeatButton">
+                                                                <Border Background="Transparent"/>
+                                                            </ControlTemplate>
+                                                        </RepeatButton.Template>
+                                                    </RepeatButton>
+                                                </Track.IncreaseRepeatButton>
+                                            </Track>
+                                        </Grid>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </DataGrid.Resources>
                     <DataGrid.ContextMenu>
-                        <ContextMenu>
-                            <MenuItem Header="启用" Tag="✓" Style="{StaticResource GlyphMenuItem}" Click="OnEnable"/>
-                            <MenuItem Header="禁用" Tag="○" Style="{StaticResource GlyphMenuItem}" Click="OnDisable"/>
+                        <ContextMenu x:Name="GridMenu" Opened="GridMenu_OnOpened">
+                            <MenuItem x:Name="EnableMenuItem" Header="启用" Tag="✓" Style="{StaticResource GlyphMenuItem}" Click="OnEnable"/>
+                            <MenuItem x:Name="DisableMenuItem" Header="禁用" Tag="○" Style="{StaticResource GlyphMenuItem}" Click="OnDisable"/>
                             <Separator Style="{StaticResource MenuSeparator}"/>
+                            <MenuItem Header="查看签名与启动耗时" Tag="ℹ" Style="{StaticResource GlyphMenuItem}" Click="OnInspectEntry"/>
                             <MenuItem Header="打开文件所在位置" Tag="📁" Style="{StaticResource GlyphMenuItem}" Click="OnOpenLocation"/>
-                            <Separator Style="{StaticResource MenuSeparator}"/>
-                            <MenuItem Header="删除" Tag="🗑" Style="{StaticResource DangerMenuItem}" Click="OnRemove"/>
+                            <MenuItem x:Name="SystemToolMenuItem" Header="打开系统工具" Tag="⚙"
+                                      Style="{StaticResource GlyphMenuItem}" Click="OnOpenSystemTool"
+                                      Visibility="Collapsed"/>
+                            <Separator x:Name="SystemToolSeparator" Style="{StaticResource MenuSeparator}" Visibility="Collapsed"/>
+                            <MenuItem x:Name="RemoveMenuItem" Header="删除" Tag="🗑" Style="{StaticResource DangerMenuItem}" Click="OnRemove"/>
                         </ContextMenu>
                     </DataGrid.ContextMenu>
                     <DataGrid.Columns>

@@ -177,13 +177,15 @@ Supported methods:
 - `tools/list` / `tools/call`
 - `resources/list` / `resources/templates/list` / `prompts/list` (empty lists for newer clients to probe)
 
-### Tools (22)
+### Tools (24)
 
 | Tool | Purpose |
 | --- | --- |
 | `list_startup_entries` | List all startup items |
 | `get_startup_entry` | Get one startup item (by id or name+location) |
 | `inspect_entry` | Signature status, publisher, and observed logon delay |
+| `export_snapshot` | Save enable/disable state to a JSON snapshot |
+| `restore_snapshot` | Restore a snapshot (requires `confirm=true`) |
 | `add_startup_entry` | Add a startup item (with a location) |
 | `remove_startup_entry` | Remove a startup item (requires `confirm=true`) |
 | `set_startup_enabled` | Enable / disable a startup item |

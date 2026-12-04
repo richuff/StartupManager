@@ -60,12 +60,13 @@ public static class Program
         "set_delayed_self_starter", "launch_delayed_now",
         "add_queue", "rename_queue", "remove_queue", "add_queue_item",
         "update_queue_item", "remove_queue_item", "start_queue", "cancel_queue_run",
+        "export_snapshot", "restore_snapshot",
     };
 
     /// <summary>Deletion also requires confirm=true, so an LLM cannot remove data by accident.</summary>
     private static readonly HashSet<string> DestructiveTools = new(StringComparer.Ordinal)
     {
-        "remove_startup_entry", "remove_queue", "remove_queue_item",
+        "remove_startup_entry", "remove_queue", "remove_queue_item", "restore_snapshot",
     };
 
     private static readonly Dictionary<string, QueueRunInfo> _queueRuns = new(StringComparer.Ordinal);
@@ -297,6 +298,21 @@ public static class Program
                 ["location"] = Prop("string", "启动位置（可选，配合 name）"),
             })),
 
+        new("export_snapshot",
+            "把当前所有启动项的启用状态导出为 JSON 快照。",
+            Schema(new JsonObject
+            {
+                ["path"] = Prop("string", "快照文件保存路径"),
+            }, required: new[] { "path" })),
+
+        new("restore_snapshot",
+            "从快照恢复启用状态；只修改仍然存在的项，不会重建已删除项。需 confirm=true。",
+            Schema(new JsonObject
+            {
+                ["path"] = Prop("string", "快照文件路径"),
+                ["confirm"] = Prop("boolean", "必须为 true"),
+            }, required: new[] { "path" })),
+
         new("add_startup_entry",
             "新增一个启动项到指定启动位置。",
             Schema(new JsonObject
@@ -520,6 +536,8 @@ public static class Program
                 "list_startup_entries" => Result(id, TextContent(ListEntries())),
                 "get_startup_entry" => Result(id, TextContent(GetEntry(arguments))),
                 "inspect_entry" => Result(id, TextContent(InspectEntry(arguments))),
+                "export_snapshot" => Result(id, TextContent(ExportSnapshot(arguments))),
+                "restore_snapshot" => Result(id, TextContent(RestoreSnapshot(arguments))),
                 "add_startup_entry" => Result(id, TextContent(AddEntry(arguments))),
                 "remove_startup_entry" => Result(id, TextContent(RemoveEntry(arguments))),
                 "set_startup_enabled" => Result(id, TextContent(SetEnabled(arguments))),
@@ -591,6 +609,9 @@ public static class Program
                 ["ok"] = ok,
                 ["error"] = error,
             };
+            if (File.Exists(auditPath) && new FileInfo(auditPath).Length > 5 * 1024 * 1024)
+                File.Move(auditPath, auditPath + ".1", overwrite: true);
+
             File.AppendAllText(auditPath, line.ToJsonString() + Environment.NewLine);
         }
         catch
@@ -687,6 +708,34 @@ public static class Program
             note = logonDelay is null
                 ? "进程当前未运行，无法测量本次登录后的启动耗时。"
                 : "耗时 = 进程启动时间 - 本次系统启动时间（不是 Task Manager 的加权影响分）。",
+        });
+    }
+
+    private static string ExportSnapshot(JsonObject a)
+    {
+        var path = a["path"]?.GetValue<string>()
+            ?? throw new StartupManagerException("缺少 path。");
+        new SnapshotService(Service).Save(path);
+        return Json(new { ok = true, path });
+    }
+
+    private static string RestoreSnapshot(JsonObject a)
+    {
+        var path = a["path"]?.GetValue<string>()
+            ?? throw new StartupManagerException("缺少 path。");
+
+        var snapshots = new SnapshotService(Service);
+        var result = snapshots.Restore(snapshots.Load(path));
+
+        return Json(new
+        {
+            ok = result.Failed == 0,
+            total = result.Total,
+            changed = result.Changed,
+            unchanged = result.Unchanged,
+            missing = result.Missing,
+            failed = result.Failed,
+            errors = result.Errors,
         });
     }
 

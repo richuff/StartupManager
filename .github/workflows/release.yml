@@ -1,0 +1,48 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish GUI
+        run: >
+          dotnet publish src/StartupManager.Gui/StartupManager.Gui.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/gui
+
+      - name: Publish MCP
+        run: >
+          dotnet publish src/StartupManager.Mcp/StartupManager.Mcp.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/mcp
+
+      - name: Pack
+        shell: pwsh
+        run: |
+          Compress-Archive -Path artifacts/gui/* -DestinationPath StartupManager-gui-win-x64.zip -Force
+          Compress-Archive -Path artifacts/mcp/* -DestinationPath StartupManager-mcp-win-x64.zip -Force
+
+      # Optional: sign the exe files here with signtool.exe before packing when a
+      # code-signing certificate is configured as a repository secret.
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            StartupManager-gui-win-x64.zip
+            StartupManager-mcp-win-x64.zip
+          generate_release_notes: true
