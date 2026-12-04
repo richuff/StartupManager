@@ -332,8 +332,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
 
         var s = BuildStats(entries);
-        Status = $"共 {s.Total} 项 · 启用 {s.Enabled} · 禁用 {s.Disabled} · 延迟 {s.DelayedCount} · 系统运行 {Format(s.Uptime)}"
-                 + (IsAdmin ? "" : " · 注意：非管理员，HKLM/公共文件夹不可写");
+        Status = $"启用 {s.Enabled} · 禁用 {s.Disabled} · 延迟 {s.DelayedCount} · 系统运行 {Format(s.Uptime)}";
 
         DelayedEntries.Clear();
         foreach (var e in entries.Where(e => e.Location == EntryLocation.Delayed))

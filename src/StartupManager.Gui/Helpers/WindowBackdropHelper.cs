@@ -150,7 +150,7 @@ internal static class WindowBackdropHelper
                         source.CompositionTarget.BackgroundColor = Colors.Transparent;
                         window.Background = Brushes.Transparent;
                         if (WindowChrome.GetWindowChrome(window) is { } chrome)
-                            chrome.GlassFrameThickness = new Thickness(-1);
+                            chrome.GlassFrameThickness = new Thickness(0, 0, 0, 1);
                         return true;
                     }
                 }

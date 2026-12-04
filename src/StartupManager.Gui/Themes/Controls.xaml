@@ -458,6 +458,9 @@
                         <Trigger Property="IsReadOnly" Value="True">
                             <Setter TargetName="BottomLine" Property="Visibility" Value="Collapsed"/>
                         </Trigger>
+                        <Trigger Property="Tag" Value="Search">
+                            <Setter TargetName="BottomLine" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Root" Property="Background" Value="{DynamicResource ControlFillDisabledBrush}"/>
                             <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource StrokeDividerBrush}"/>

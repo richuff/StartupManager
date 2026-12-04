@@ -4,6 +4,7 @@
         xmlns:local="clr-namespace:StartupManager.Gui"
         xmlns:helpers="clr-namespace:StartupManager.Gui.Helpers"
         Title="启动项管理器"
+        WindowStyle="None"
         Height="720" Width="1120"
         MinHeight="540" MinWidth="700"
         Background="{DynamicResource WindowBackdropFallbackBrush}"
@@ -22,7 +23,7 @@
         <WindowChrome CaptionHeight="32"
                       ResizeBorderThickness="6"
                       CornerRadius="0"
-                      GlassFrameThickness="-1"
+                      GlassFrameThickness="0,0,0,1"
                       UseAeroCaptionButtons="False"/>
     </WindowChrome.WindowChrome>
 
@@ -30,7 +31,6 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="32"/>
             <RowDefinition Height="*"/>
-            <RowDefinition Height="28"/>
         </Grid.RowDefinitions>
 
         <!-- ==================== Custom Win11 Title Bar (32px, transparent over Mica) ==================== -->
@@ -230,6 +230,10 @@
                     <!-- Page Header + Action Toolbar -->
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                         <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="启动项" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center"/>
                                 <Border Margin="12,2,0,0"
@@ -254,35 +258,65 @@
 
                             <!-- Left: Search + Filter -->
                             <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Grid Width="280">
-                                    <TextBox x:Name="SearchBox"
-                                             Padding="30,5,28,5"
-                                             FontSize="13"
-                                             helpers:TextBoxAssist.Placeholder="搜索名称、命令、发行者 (Ctrl+F)"
-                                             AutomationProperties.Name="搜索启动项"
-                                             Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
-                                             KeyDown="SearchBox_OnKeyDown"/>
-                                    <Path Width="13" Height="13" Stretch="Uniform"
-                                          HorizontalAlignment="Left" VerticalAlignment="Center"
-                                          Margin="10,0,0,0" IsHitTestVisible="False"
-                                          Data="M5.5,1 A4.5,4.5 0 1,1 5.5,10 A4.5,4.5 0 1,1 5.5,1 M8.8,8.8 L12.5,12.5"
-                                          Stroke="{DynamicResource TextTertiaryBrush}"
-                                          StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                    <Button x:Name="ClearSearchBtn"
-                                            Width="24" Height="24" MinHeight="24"
-                                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                                            Margin="0,0,4,0"
-                                            Style="{StaticResource SubtleButtonStyle}"
-                                            Padding="0"
-                                            ToolTip="清除搜索"
-                                            AutomationProperties.Name="清除搜索"
-                                            Visibility="{Binding FilterText, Converter={StaticResource NonEmptyVisCv}}"
-                                            Click="OnClearSearch">
-                                        <Path Width="8" Height="8" Stretch="Uniform"
-                                              Data="M1,1 L7,7 M7,1 L1,7"
-                                              Stroke="{DynamicResource TextSecondaryBrush}"
-                                              StrokeThickness="1.2"/>
-                                    </Button>
+                                <Grid x:Name="SearchHost" Width="280">
+                                    <Border>
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="{DynamicResource ControlFillDefaultBrush}"/>
+                                                <Setter Property="BorderBrush" Value="{DynamicResource StrokeControlBrush}"/>
+                                                <Setter Property="BorderThickness" Value="1"/>
+                                                <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                                        <Setter Property="Background" Value="{DynamicResource ControlFillInputActiveBrush}"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="30"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="28"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Path Grid.Column="0"
+                                                  Width="12" Height="12" Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  IsHitTestVisible="False"
+                                                  Data="M5.5,1 A4.5,4.5 0 1,1 5.5,10 A4.5,4.5 0 1,1 5.5,1 M8.8,8.8 L12.5,12.5"
+                                                  Stroke="{DynamicResource TextTertiaryBrush}"
+                                                  StrokeThickness="1.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            <TextBox x:Name="SearchBox"
+                                                     Grid.Column="1"
+                                                     Tag="Search"
+                                                     Padding="0,5,0,5"
+                                                     Background="Transparent"
+                                                     BorderThickness="0"
+                                                     FontSize="13"
+                                                     HorizontalContentAlignment="Left"
+                                                     TextAlignment="Left"
+                                                     helpers:TextBoxAssist.Placeholder="搜索名称或命令 (Ctrl+F)"
+                                                     AutomationProperties.Name="搜索启动项"
+                                                     Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
+                                                     KeyDown="SearchBox_OnKeyDown"/>
+                                            <Button x:Name="ClearSearchBtn"
+                                                    Grid.Column="2"
+                                                    Width="24" Height="24" MinHeight="24"
+                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                    Style="{StaticResource SubtleButtonStyle}"
+                                                    Padding="0"
+                                                    ToolTip="清除搜索"
+                                                    AutomationProperties.Name="清除搜索"
+                                                    Visibility="{Binding FilterText, Converter={StaticResource NonEmptyVisCv}}"
+                                                    Click="OnClearSearch">
+                                                <Path Width="8" Height="8" Stretch="Uniform"
+                                                      Data="M1,1 L7,7 M7,1 L1,7"
+                                                      Stroke="{DynamicResource TextSecondaryBrush}"
+                                                      StrokeThickness="1.2"/>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
                                 </Grid>
 
                                 <Button x:Name="FilterBtn"
@@ -303,7 +337,7 @@
                                                      Margin="0,-2,-2,0"
                                                      Visibility="{Binding HasActiveFilter, Converter={StaticResource BoolVisCv}}"/>
                                         </Grid>
-                                        <TextBlock Text="筛选" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="FilterLabel" Text="筛选" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
 
@@ -379,11 +413,35 @@
                                               Data="M5.5,0.5 V10.5 M0.5,5.5 H10.5"
                                               Stroke="{DynamicResource OnAccentTextBrush}"
                                               StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                        <TextBlock Text="新建启动项" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="NewButtonLabel" Text="新建启动项" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
                         </Grid>
+
+                        <!-- 运行状态放在启动项列表右上方，不再占用窗口底部 -->
+                        <StackPanel x:Name="PageStatusHost"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Margin="0,8,0,0">
+                            <ProgressBar Width="56"
+                                         IsIndeterminate="True"
+                                         VerticalAlignment="Center"
+                                         Margin="0,0,10,0"
+                                         Visibility="{Binding IsBusy, Converter={StaticResource BoolVisCv}}"/>
+                            <TextBlock Text="{Binding Status}"
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Status}"
+                                       VerticalAlignment="Center"/>
+                            <Border Width="1" Height="12"
+                                    Margin="10,0"
+                                    Background="{DynamicResource StrokeDividerBrush}"/>
+                            <TextBlock x:Name="PrivilegeStatusText"
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       VerticalAlignment="Center"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- Opaque Layer Card hosting Virtualized DataGrid -->
@@ -417,7 +475,7 @@
                                 </ContextMenu>
                             </DataGrid.ContextMenu>
                             <DataGrid.Columns>
-                                <DataGridTemplateColumn Header="" Width="44" CanUserSort="False"
+                                <DataGridTemplateColumn x:Name="IconColumn" Header="" Width="40" CanUserSort="False"
                                                         CellStyle="{StaticResource IconCell}">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
@@ -427,7 +485,7 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTemplateColumn Header="状态" Width="88" SortMemberPath="Enabled">
+                                <DataGridTemplateColumn x:Name="StatusColumn" Header="状态" Width="84" SortMemberPath="Enabled">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <Border CornerRadius="{DynamicResource RadiusPill}"
@@ -445,15 +503,27 @@
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="名称" Binding="{Binding Name}" Width="180"
-                                                    ElementStyle="{StaticResource DataGridCellMediumTextStyle}" SortMemberPath="Name"/>
-                                <DataGridTextColumn Header="位置" Binding="{Binding LocationText}" Width="190"
+                                <DataGridTextColumn x:Name="NameColumn" Header="名称" Binding="{Binding Name}" Width="1.3*" MinWidth="120"
+                                                    SortMemberPath="Name">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource DataGridCellMediumTextStyle}">
+                                            <Setter Property="ToolTip" Value="{Binding Name}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn x:Name="LocationColumn" Header="位置" Binding="{Binding LocationText}" Width="150"
                                                     ElementStyle="{StaticResource DataGridCellSubTextStyle}" SortMemberPath="LocationText"/>
-                                <DataGridTextColumn Header="命令" Binding="{Binding Command}" Width="*"
+                                <DataGridTextColumn Header="命令" Binding="{Binding Command}" Width="*" MinWidth="100"
                                                     ElementStyle="{StaticResource DataGridCellTextStyle}" SortMemberPath="Command"/>
-                                <DataGridTextColumn Header="发行者" Binding="{Binding Manufacturer}" Width="155"
-                                                    ElementStyle="{StaticResource DataGridCellSubTextStyle}" SortMemberPath="Manufacturer"/>
-                                <DataGridTextColumn Header="延迟(s)" Binding="{Binding DelaySeconds}" Width="72"
+                                <DataGridTextColumn x:Name="PublisherColumn" Header="发行者" Binding="{Binding Manufacturer}" Width="110"
+                                                    SortMemberPath="Manufacturer">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource DataGridCellSubTextStyle}">
+                                            <Setter Property="ToolTip" Value="{Binding Manufacturer}"/>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
+                                <DataGridTextColumn x:Name="DelayColumn" Header="延迟(s)" Binding="{Binding DelaySeconds}" Width="56"
                                                     ElementStyle="{StaticResource DataGridCellSubTextStyle}" SortMemberPath="DelaySeconds"/>
                             </DataGrid.Columns>
                         </DataGrid>
@@ -1029,6 +1099,8 @@
                                                    TextWrapping="Wrap" Margin="0,2,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="强调色" Style="{StaticResource CaptionTextStyle}"
+                                                   Margin="0,0,8,0" VerticalAlignment="Center"/>
                                         <Border Width="20" Height="20" CornerRadius="10"
                                                 Background="{DynamicResource AccentBrush}"
                                                 BorderBrush="{DynamicResource StrokeControlBrush}"
@@ -1055,7 +1127,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Button Content="关于…" Margin="0,0,8,0" Click="OnAbout"/>
-                                        <Button Style="{StaticResource DangerButtonStyle}"
+                                        <Button Style="{StaticResource SubtleButtonStyle}"
                                                 Content="退出程序"
                                                 ToolTip="彻底退出（窗口右上角关闭按钮默认最小化到托盘）"
                                                 Click="OnExit"/>
@@ -1069,35 +1141,5 @@
 
             </Grid>
         </Grid>
-
-        <!-- ==================== Bottom Fluent Status Strip (28px) ==================== -->
-        <Border Grid.Row="2"
-                BorderBrush="{DynamicResource StrokeDividerBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="16,0">
-            <Grid VerticalAlignment="Center">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <TextBlock Grid.Column="0"
-                           Text="{Binding Status}"
-                           Style="{StaticResource CaptionTextStyle}"
-                           TextTrimming="CharacterEllipsis"
-                           VerticalAlignment="Center"/>
-
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <ProgressBar Width="88"
-                                 IsIndeterminate="True"
-                                 VerticalAlignment="Center"
-                                 Margin="12,0,10,0"
-                                 Visibility="{Binding IsBusy, Converter={StaticResource BoolVisCv}}"/>
-                    <TextBlock x:Name="PrivilegeStatusText"
-                               Style="{StaticResource CaptionTextStyle}"
-                               VerticalAlignment="Center"/>
-                </StackPanel>
-            </Grid>
-        </Border>
     </Grid>
 </Window>

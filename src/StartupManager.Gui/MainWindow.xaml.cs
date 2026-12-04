@@ -235,6 +235,36 @@ public partial class MainWindow : Window
         NavLabelQueues.Visibility = labelVis;
         NavLabelMcp.Visibility = labelVis;
         NavLabelSettings.Visibility = labelVis;
+
+        // 窄窗口下优先保留名称与命令，隐藏次要的位置/发行者/延迟列。
+        if (LocationColumn is not null) LocationColumn.Visibility = labelVis;
+        if (PublisherColumn is not null) PublisherColumn.Visibility = labelVis;
+        if (DelayColumn is not null) DelayColumn.Visibility = labelVis;
+        if (SearchHost is not null)
+        {
+            var contentWidth = Math.Max(0, ActualWidth - (compact ? 56 : 220) - 48);
+            SearchHost.Width = compact ? Math.Clamp(contentWidth - 300, 160, 420) : 360;
+        }
+        if (FilterLabel is not null) FilterLabel.Visibility = labelVis;
+        if (NewButtonLabel is not null) NewButtonLabel.Visibility = labelVis;
+        if (PageStatusHost is not null) PageStatusHost.Visibility = labelVis;
+
+        // 紧凑导航去掉左右内边距，避免图标在 56px 轨道内被裁切。
+        NavHost.Margin = compact ? new Thickness(4, 6, 4, 8) : new Thickness(8, 6, 8, 8);
+        var navAlignment = compact ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        var navPadding = compact ? new Thickness(0) : new Thickness(12, 0, 12, 0);
+        foreach (var item in NavList.Items)
+            if (item is ListBoxItem navItem)
+            {
+                navItem.HorizontalContentAlignment = navAlignment;
+                navItem.Padding = navPadding;
+            }
+        foreach (var item in BottomNavList.Items)
+            if (item is ListBoxItem navItem)
+            {
+                navItem.HorizontalContentAlignment = navAlignment;
+                navItem.Padding = navPadding;
+            }
     }
 
     // ---- System Tray & WindowChrome Maximized Bounds ----
