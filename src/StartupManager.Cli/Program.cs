@@ -1,5 +1,6 @@
 using StartupManager.Core;
 using StartupManager.Core.Models;
+using StartupManager.Core.Security;
 
 namespace StartupManager.Cli;
 
@@ -68,6 +69,12 @@ internal static class Program
 
             case "delay":
                 return Delay(service, args);
+
+            case "inspect":
+                return Inspect(service, args);
+
+            case "snapshot":
+                return Snapshot(service, args);
 
             case "admin":
                 Console.WriteLine(StartupService.IsAdministrator()
@@ -167,6 +174,73 @@ internal static class Program
         return 0;
     }
 
+    private static int Inspect(StartupService service, string[] args)
+    {
+        // inspect <name> [--location X]
+        if (args.Length < 2)
+        {
+            Console.Error.WriteLine("用法: inspect <name> [--location X]");
+            return 1;
+        }
+
+        var entry = Find(service, args[1], ParseLocationFlag(args));
+        if (entry is null)
+        {
+            Console.Error.WriteLine($"找不到启动项：{args[1]}");
+            return 1;
+        }
+
+        Console.WriteLine($"名称     : {entry.Name}");
+        Console.WriteLine($"位置     : {entry.Location.Describe()}");
+        Console.WriteLine($"状态     : {(entry.Enabled ? "启用" : "禁用")}");
+        Console.WriteLine($"命令     : {entry.Command}");
+        Console.WriteLine($"文件     : {entry.FilePath ?? "(无法解析)"}");
+
+        var signature = SignatureVerifier.Verify(entry.FilePath);
+        Console.WriteLine($"签名     : {signature.Status}" +
+                          (signature.Publisher is null ? "" : $" · {signature.Publisher}") +
+                          (signature.Error is null ? "" : $"（{signature.Error}）"));
+
+        var delay = StartupImpact.EstimateLogonDelaySeconds(entry.FilePath);
+        Console.WriteLine(delay is null
+            ? "登录耗时 : 未知（进程未运行或无法读取）"
+            : $"登录耗时 : 约 {delay} 秒后启动（本次登录）");
+        return 0;
+    }
+
+    private static int Snapshot(StartupService service, string[] args)
+    {
+        // snapshot export <file> | snapshot restore <file>
+        if (args.Length < 3)
+        {
+            Console.Error.WriteLine("用法: snapshot export|restore <file>");
+            return 1;
+        }
+
+        var snapshot = new SnapshotService(service);
+        var action = args[1].ToLowerInvariant();
+
+        if (action is "export" or "save")
+        {
+            snapshot.Save(args[2]);
+            Console.WriteLine($"已导出快照：{args[2]}");
+            return 0;
+        }
+
+        if (action is "restore" or "rollback")
+        {
+            var result = snapshot.Restore(snapshot.Load(args[2]));
+            Console.WriteLine($"恢复完成：共 {result.Total} 项，修改 {result.Changed}，未变 {result.Unchanged}，" +
+                              $"已不存在 {result.Missing}，失败 {result.Failed}。");
+            foreach (var error in result.Errors)
+                Console.Error.WriteLine($"  - {error}");
+            return result.Failed > 0 ? 2 : 0;
+        }
+
+        Console.Error.WriteLine($"未知的快照操作：{args[1]}");
+        return 1;
+    }
+
     private static StartupEntry? Find(StartupService service, string name, EntryLocation? location)
     {
         return service.GetAllEntries()
@@ -204,8 +278,13 @@ internal static class Program
         Console.WriteLine("  add <name> <command> --location <值> [--disabled]");
         Console.WriteLine("                                 新增启动项");
         Console.WriteLine("  delay <name> <seconds>        设置延迟启动项的等待秒数");
+        Console.WriteLine("  inspect <name> [--location X] 查看签名、登录耗时等详情");
+        Console.WriteLine("  snapshot export <file>        导出当前启用状态快照");
+        Console.WriteLine("  snapshot restore <file>       按快照恢复启用状态");
         Console.WriteLine("  admin                         检查当前是否管理员");
-        Console.WriteLine("\n位置值: CurrentUserRun, LocalMachineRun, CurrentUserRunOnce,");
-        Console.WriteLine("        LocalMachineRunOnce, StartupFolder, CommonStartupFolder, Delayed");
+        Console.WriteLine("\n位置值: CurrentUserRun, LocalMachineRun, LocalMachineRun32, CurrentUserRunOnce,");
+        Console.WriteLine("        LocalMachineRunOnce, LocalMachineRunOnce32, StartupFolder,");
+        Console.WriteLine("        CommonStartupFolder, Delayed");
+        Console.WriteLine("        (ScheduledTask / Service 为只读视图)");
     }
 }

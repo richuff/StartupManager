@@ -1,0 +1,58 @@
+name: Bug report
+description: 报告一个可复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量提供可复现步骤；涉及启动项时请说明 Windows 版本与是否管理员运行。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 问题描述
+      description: 实际发生了什么？期望是什么？
+      placeholder: 例如：禁用某个启动项后，任务管理器中仍显示为启用。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开...
+        2. 点击...
+        3. 看到...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本
+      description: GUI/MCP 版本号，或提交哈希
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本
+      placeholder: Windows 11 24H2 (26100)
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: 运行方式
+      options:
+        - 普通用户
+        - 管理员
+        - 通过 MCP 客户端
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图
+      description: 可粘贴 %LocalAppData%\StartupManager\Logs 下的相关日志或截图
+    validations:
+      required: false

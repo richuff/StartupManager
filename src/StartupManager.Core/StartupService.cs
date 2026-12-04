@@ -22,6 +22,9 @@ public class StartupService
     /// <summary>Locally recorded MCP servers (name + description + config JSON).</summary>
     public McpServerManager McpServers => _mcpServers;
 
+    private const string RunSubKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunOnceSubKey = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
     public StartupService() : this(null) { }
 
     /// <param name="queueStorePath">Optional explicit queue manifest path; null uses the default %LocalAppData% store.</param>
@@ -37,18 +40,31 @@ public class StartupService
             McpServerManager.StoreFilePath, directQueueWrite);
         _mcpServers.Load();
 
+        // 64-bit and 32-bit HKLM views are separate; enumerate both so apps registered
+        // under WOW6432Node are not invisible. HKCU\...\Run is not redirected.
+        var hklm32 = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry32);
+
         _providers.Add(new RegistryStartupProvider(
-            Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Run",
-            EntryLocation.CurrentUserRun, isRunOnce: false));
+            Registry.CurrentUser, RunSubKey,
+            EntryLocation.CurrentUserRun, isRunOnce: false,
+            TryOpenStartupApproved(RegistryHive.CurrentUser, "Run")));
         _providers.Add(new RegistryStartupProvider(
-            Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\Run",
-            EntryLocation.LocalMachineRun, isRunOnce: false));
+            Registry.LocalMachine, RunSubKey,
+            EntryLocation.LocalMachineRun, isRunOnce: false,
+            TryOpenStartupApproved(RegistryHive.LocalMachine, "Run")));
         _providers.Add(new RegistryStartupProvider(
-            Registry.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            hklm32, RunSubKey,
+            EntryLocation.LocalMachineRun32, isRunOnce: false,
+            TryOpenStartupApproved(RegistryHive.LocalMachine, "Run32")));
+        _providers.Add(new RegistryStartupProvider(
+            Registry.CurrentUser, RunOnceSubKey,
             EntryLocation.CurrentUserRunOnce, isRunOnce: true));
         _providers.Add(new RegistryStartupProvider(
-            Registry.LocalMachine, @"Software\Microsoft\Windows\CurrentVersion\RunOnce",
+            Registry.LocalMachine, RunOnceSubKey,
             EntryLocation.LocalMachineRunOnce, isRunOnce: true));
+        _providers.Add(new RegistryStartupProvider(
+            hklm32, RunOnceSubKey,
+            EntryLocation.LocalMachineRunOnce32, isRunOnce: true));
 
         _providers.Add(new FolderStartupProvider(
             Environment.GetFolderPath(Environment.SpecialFolder.Startup),
@@ -58,6 +74,31 @@ public class StartupService
             EntryLocation.CommonStartupFolder));
 
         _providers.Add(new DelayedStartupProvider());
+
+        // Read-only coverage: scheduled tasks and auto-start services. These appear in
+        // the list and align the picture with Autoruns/Task Scheduler, but changes are
+        // delegated to the Windows management tools.
+        _providers.Add(new ScheduledTaskProvider());
+        _providers.Add(new ServiceStartupProvider());
+    }
+
+    /// <summary>
+    /// Task Manager's per-entry enable/disable record. Missing or unreadable keys are
+    /// treated as "no override" instead of failing enumeration.
+    /// </summary>
+    private static RegistryKey? TryOpenStartupApproved(RegistryHive hive, string subKey)
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Default);
+            return baseKey.OpenSubKey(
+                $@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{subKey}",
+                writable: false);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public IReadOnlyList<StartupEntry> GetAllEntries()

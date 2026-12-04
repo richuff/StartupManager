@@ -15,16 +15,19 @@ public class RegistryStartupProvider : IStartupProvider
     private readonly string _subKey;
     private readonly string _disabledSubKey;
     private readonly bool _isRunOnce;
+    private readonly RegistryKey? _startupApprovedKey;
 
     public EntryLocation Location { get; }
     public bool CanWrite { get; }
 
-    public RegistryStartupProvider(RegistryKey baseKey, string subKey, EntryLocation location, bool isRunOnce)
+    public RegistryStartupProvider(RegistryKey baseKey, string subKey, EntryLocation location, bool isRunOnce,
+        RegistryKey? startupApprovedKey = null)
     {
         _baseKey = baseKey;
         _subKey = subKey;
         _disabledSubKey = subKey + "\\StartupManagerDisabled";
         _isRunOnce = isRunOnce;
+        _startupApprovedKey = startupApprovedKey;
         Location = location;
         CanWrite = TryCanWrite();
     }
@@ -57,17 +60,23 @@ public class RegistryStartupProvider : IStartupProvider
         var list = new List<StartupEntry>();
 
         // Enabled values live in the Run/RunOnce key.
+        var activeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         using (var key = Open(_subKey, writable: false))
         {
             foreach (var valueName in key.GetValueNames())
             {
                 var value = key.GetValue(valueName)?.ToString() ?? "";
                 if (string.IsNullOrWhiteSpace(value)) continue;
-                list.Add(MakeEntry(valueName, value, enabled: true));
+                activeNames.Add(valueName);
+                // Task Manager stores its own enable/disable choice in StartupApproved;
+                // an entry can still sit in Run while being disabled there.
+                list.Add(MakeEntry(valueName, value, enabled: !IsApprovedDisabled(valueName)));
             }
         }
 
-        // Disabled Run (not RunOnce) values live in the sibling subkey.
+        // Disabled Run (not RunOnce) values live in the sibling subkey. If the same name
+        // exists in both places, the active Run value is what Windows actually starts —
+        // show it once instead of listing it twice.
         if (!_isRunOnce)
         {
             using var disabledKey = _baseKey.OpenSubKey(_disabledSubKey, writable: false);
@@ -75,6 +84,7 @@ public class RegistryStartupProvider : IStartupProvider
             {
                 foreach (var valueName in disabledKey.GetValueNames())
                 {
+                    if (activeNames.Contains(valueName)) continue;
                     var value = disabledKey.GetValue(valueName)?.ToString() ?? "";
                     if (string.IsNullOrWhiteSpace(value)) continue;
                     list.Add(MakeEntry(valueName, value, enabled: false));
@@ -122,6 +132,41 @@ public class RegistryStartupProvider : IStartupProvider
             // Move from Run key to disabled subkey.
             MoveValue(entry.Name, _subKey, _disabledSubKey);
         }
+
+        // Keep Task Manager's own state aligned; otherwise the app can remain
+        // "disabled" there even after we move it back into Run.
+        ClearApproved(entry.Name);
+    }
+
+    /// <summary>
+    /// True when Task Manager marks this Run value as disabled. StartupApproved stores
+    /// a binary value whose first byte is 0x02 for enabled and 0x03/0x06 for disabled.
+    /// </summary>
+    private bool IsApprovedDisabled(string name)
+    {
+        try
+        {
+            if (_startupApprovedKey?.GetValue(name) is not byte[] data || data.Length == 0)
+                return false;
+            return data[0] is 0x03 or 0x06;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Drop Task Manager's record so the entry is treated as enabled again.</summary>
+    private void ClearApproved(string name)
+    {
+        try
+        {
+            _startupApprovedKey?.DeleteValue(name, throwOnMissingValue: false);
+        }
+        catch
+        {
+            // Best effort: the next refresh re-reads the real state and shows any mismatch.
+        }
     }
 
     /// <summary>
@@ -164,6 +209,7 @@ public class RegistryStartupProvider : IStartupProvider
         if (!_isRunOnce)
             using (var disabled = Open(_disabledSubKey, writable: true))
                 disabled.DeleteValue(entry.Name, throwOnMissingValue: false);
+        ClearApproved(entry.Name);
     }
 
     public StartupEntry Add(string name, string command, bool enabled)
@@ -182,6 +228,7 @@ public class RegistryStartupProvider : IStartupProvider
 
         // Read back: a "successful" call that did not actually persist must not be reported as success.
         VerifyWritten(targetSubKey, name, command);
+        ClearApproved(name);
 
         return MakeEntry(name, command, enabled);
     }

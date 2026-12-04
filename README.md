@@ -15,6 +15,16 @@ zero third-party dependencies, it ships a **GUI**, a **CLI**, and an **MCP serve
 - Show each program's real icon and a colored status badge
 - Click column headers to sort (click again to toggle direction, with an arrow indicator)
 
+### Coverage and state alignment
+
+- Enumerates **both 32-bit and 64-bit** `HKLM\...\Run` / `RunOnce` views (`WOW6432Node` is no longer invisible)
+- Reads Task Manager's `StartupApproved` records, so an item disabled there shows as disabled here;
+  toggling also clears that record so both tools stay in sync
+- Read-only coverage of **scheduled tasks** (logon/boot triggers) and **auto-start services/drivers**
+- `inspect` reports the target file's Authenticode status, publisher, and the observed
+  logon-to-start delay for currently running apps
+- `snapshot export|restore` captures enable/disable state and can roll back a bad cleanup
+
 ### Delayed launch
 
 Manage programs that should start "N seconds after login" so boot load is staggered:
@@ -41,11 +51,15 @@ Group multiple programs and start them one by one with per-item delays:
 | --- | --- | --- |
 | Registry: current user Run | `CurrentUserRun` | Normal user |
 | Registry: local machine Run | `LocalMachineRun` | **Administrator** |
+| Registry: local machine Run (32-bit) | `LocalMachineRun32` | **Administrator** |
 | Registry: current user RunOnce | `CurrentUserRunOnce` | Normal user |
 | Registry: local machine RunOnce | `LocalMachineRunOnce` | **Administrator** |
+| Registry: local machine RunOnce (32-bit) | `LocalMachineRunOnce32` | **Administrator** |
 | Startup folder: current user | `StartupFolder` | Normal user |
 | Startup folder: all users | `CommonStartupFolder` | **Administrator** |
 | Delayed launch (managed by this tool) | `Delayed` | Normal user |
+| Scheduled tasks with logon/boot triggers | `ScheduledTask` | **Read-only** |
+| Auto-start services and drivers | `Service` | **Read-only** |
 
 > Disabling a Run item moves it to a sibling `StartupManagerDisabled` subkey, so the command is preserved and can be restored.
 > Disabling a startup-folder item moves its shortcut to `%LocalAppData%\StartupManager\Disabled\<location>`, which is also reversible.
@@ -75,6 +89,15 @@ The core library uses only the BCL plus P/Invoke:
 ```powershell
 dotnet build StartupManager.slnx -c Release
 ```
+
+## Test
+
+```powershell
+dotnet run --project src/StartupManager.Tests/StartupManager.Tests.csproj -c Release
+```
+
+Tests use xUnit v3's in-process runner. CI runs the same command on `windows-latest`
+([ci.yml](.github/workflows/ci.yml)).
 
 ## Package and publish
 
@@ -117,12 +140,21 @@ connect.
 ### Run
 
 ```powershell
-StartupManager.Mcp.exe                    # use the default %LocalAppData% queue store
+StartupManager.Mcp.exe                    # read-only (default)
+StartupManager.Mcp.exe --allow-write      # allow mutations (startup items / queues)
 StartupManager.Mcp.exe --store <path>     # use a specific queue store
 StartupManager.Mcp.exe --direct-write     # overwrite directly instead of using a temp file
 StartupManager.Mcp.exe --whoami           # print process identity (user / integrity level)
 StartupManager.Mcp.exe --version          # print the version
 ```
+
+**Safety model**
+
+- The server is **read-only by default**; mutating tools return an error unless it is started with
+  `--allow-write`.
+- Deletion tools also require `confirm: true` in the arguments.
+- Every mutating call is appended to `%LOCALAPPDATA%\StartupManager\Logs\mcp-audit.jsonl`
+  (override with the `STARTUPMANAGER_MCP_AUDIT` environment variable).
 
 stdout carries only protocol frames (one JSON object per line); diagnostics go to stderr.
 
@@ -145,14 +177,15 @@ Supported methods:
 - `tools/list` / `tools/call`
 - `resources/list` / `resources/templates/list` / `prompts/list` (empty lists for newer clients to probe)
 
-### Tools (18)
+### Tools (22)
 
 | Tool | Purpose |
 | --- | --- |
 | `list_startup_entries` | List all startup items |
 | `get_startup_entry` | Get one startup item (by id or name+location) |
+| `inspect_entry` | Signature status, publisher, and observed logon delay |
 | `add_startup_entry` | Add a startup item (with a location) |
-| `remove_startup_entry` | Remove a startup item |
+| `remove_startup_entry` | Remove a startup item (requires `confirm=true`) |
 | `set_startup_enabled` | Enable / disable a startup item |
 | `set_startup_delay` | Set the delayed-launch seconds |
 | `startup_stats` | Statistics (total / enabled / disabled / delayed / uptime) |
@@ -162,11 +195,14 @@ Supported methods:
 | `list_queues` | List execution queues |
 | `add_queue` | Create a queue |
 | `rename_queue` | Rename a queue |
-| `remove_queue` | Delete a queue |
+| `remove_queue` | Delete a queue (requires `confirm=true`) |
 | `add_queue_item` | Add an app to a queue (deduplicated by exe) |
 | `update_queue_item` | Update a queue item's enabled state / delay |
-| `remove_queue_item` | Remove an app from a queue |
-| `start_queue` | Start a queue and return the execution plan |
+| `remove_queue_item` | Remove an app from a queue (requires `confirm=true`) |
+| `start_queue` | Start a queue; returns a `runId` |
+| `get_queue_run` | Query one run's progress and per-step errors |
+| `list_queue_runs` | List recent runs (up to 50) |
+| `cancel_queue_run` | Skip not-yet-started steps of a run |
 
 ### Client configuration example
 
@@ -190,10 +226,14 @@ service…" in the main app to copy a generated configuration with the correct p
 | --- | --- |
 | Execution queues | `%LOCALAPPDATA%\StartupManager\Queues\queues.json` |
 | Delayed-launch manifest | `%LOCALAPPDATA%\StartupManager\Delayed\manifest.json` |
+| MCP audit log | `%LOCALAPPDATA%\StartupManager\Logs\mcp-audit.jsonl` |
+| Delayed-launcher log | `%LOCALAPPDATA%\StartupManager\Logs\delayed.log` |
 
-Write strategy: by default a temporary file is created in `%TEMP%` and atomically replaced; on
-failure it falls back to in-place overwrite. Failures include the **exception type and Win32 error
-code** (`5` = permission, `32/33` = in use) and never silently lose data.
+Write strategy: JSON stores write a temporary file **in the same directory** and atomically replace
+the target; the previous version is kept as `<file>.bak` and is used automatically if the main file is
+missing or corrupt. Queue writes are serialized across GUI/MCP with a named mutex and a revision
+number, so two processes cannot silently overwrite each other. Failures include the **exception type
+and Win32 error code** (`5` = permission, `32/33` = in use) and never silently lose data.
 
 ## UI
 
@@ -223,11 +263,14 @@ powershell -ExecutionPolicy Bypass -File .\sign.ps1 -PfxPath <cert.pfx> -PfxPass
   (for example, inside some sandboxes), writes fail with `Win32=5`. Use `--whoami` to check the
   current process integrity level.
 
-## Scope (not included in this release)
+## Scope
 
-Scheduled tasks, system services, and driver-level autostart are "full edition" features and are not
-implemented here. To add them, implement a new `IStartupProvider` in `StartupService` (scheduled
-tasks require the COM `TaskScheduler`, services require `ServiceController`; restore the relevant
-packages before extending).
+- Scheduled tasks and services are **read-only** coverage. Modify them with Task Scheduler /
+  `services.msc`; this tool intentionally does not change system-critical service start types.
+- `inspect` measures the actual logon-to-process-start delay for running apps; it does not emulate
+  Task Manager's proprietary weighted "startup impact" score.
+- Automatic updating is not enabled: releases are published without a certificate, so silently
+  downloading and executing an update would be unsafe. See `sign.ps1` and the CI workflow for the
+  signing path.
 
 See [DEPLOY.md](DEPLOY.md) for details.

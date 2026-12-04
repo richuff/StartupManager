@@ -51,6 +51,26 @@ public static class Program
     private static StartupService _service = null!;
     private static StartupService Service => _service;
 
+    /// <summary>MCP is read-only unless the user explicitly opts in at launch.</summary>
+    private static bool _allowWrite;
+
+    private static readonly HashSet<string> MutatingTools = new(StringComparer.Ordinal)
+    {
+        "add_startup_entry", "remove_startup_entry", "set_startup_enabled", "set_startup_delay",
+        "set_delayed_self_starter", "launch_delayed_now",
+        "add_queue", "rename_queue", "remove_queue", "add_queue_item",
+        "update_queue_item", "remove_queue_item", "start_queue", "cancel_queue_run",
+    };
+
+    /// <summary>Deletion also requires confirm=true, so an LLM cannot remove data by accident.</summary>
+    private static readonly HashSet<string> DestructiveTools = new(StringComparer.Ordinal)
+    {
+        "remove_startup_entry", "remove_queue", "remove_queue_item",
+    };
+
+    private static readonly Dictionary<string, QueueRunInfo> _queueRuns = new(StringComparer.Ordinal);
+    private static readonly object _queueRunsLock = new();
+
     public static int Main(string[] args)
     {
         Console.OutputEncoding = new UTF8Encoding(false);
@@ -74,13 +94,17 @@ public static class Program
             a.Equals("--direct-write", StringComparison.OrdinalIgnoreCase) ||
             a.Equals("--no-atomic", StringComparison.OrdinalIgnoreCase));
 
+        _allowWrite = args.Any(a =>
+            a.Equals("--allow-write", StringComparison.OrdinalIgnoreCase) ||
+            a.Equals("--read-write", StringComparison.OrdinalIgnoreCase));
+
         _service = new StartupService(ParseStoreOverride(args), directWrite);
 
         var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
         var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
 
         Console.Error.WriteLine(
-            $"[{ServerName}] MCP stdio server started (v{ServerVersion}). " +
+            $"[{ServerName}] MCP stdio server started (v{ServerVersion}, mode={(_allowWrite ? "read-write" : "read-only")}). " +
             $"store={Service.Queues.StorePath} directWrite={Service.Queues.DirectWrite}");
 
         string? line;
@@ -264,6 +288,15 @@ public static class Program
                 ["name"] = Prop("string", "启动项名称"),
             })),
 
+        new("inspect_entry",
+            "检查启动项的目标文件：数字签名状态、发布者，以及本次登录后实际启动耗时（若进程在运行）。",
+            Schema(new JsonObject
+            {
+                ["id"] = Prop("string", "启动项 id（location|name）"),
+                ["name"] = Prop("string", "启动项名称"),
+                ["location"] = Prop("string", "启动位置（可选，配合 name）"),
+            })),
+
         new("add_startup_entry",
             "新增一个启动项到指定启动位置。",
             Schema(new JsonObject
@@ -272,8 +305,8 @@ public static class Program
                 ["command"] = Prop("string", "启动命令行（可含参数）"),
                 ["location"] = EnumProp("启动位置", new[]
                 {
-                    "CurrentUserRun", "LocalMachineRun", "CurrentUserRunOnce",
-                    "LocalMachineRunOnce", "StartupFolder", "CommonStartupFolder", "Delayed",
+                    "CurrentUserRun", "LocalMachineRun", "LocalMachineRun32", "CurrentUserRunOnce",
+                    "LocalMachineRunOnce", "LocalMachineRunOnce32", "StartupFolder", "CommonStartupFolder", "Delayed",
                 }),
                 ["enabled"] = Prop("boolean", "是否启用，默认 true"),
             }, required: new[] { "name", "command", "location" })),
@@ -286,9 +319,10 @@ public static class Program
                 ["name"] = Prop("string", "启动项名称（当位置可唯一确定时）"),
                 ["location"] = EnumProp("启动位置（与 name 配合定位）", new[]
                 {
-                    "CurrentUserRun", "LocalMachineRun", "CurrentUserRunOnce",
-                    "LocalMachineRunOnce", "StartupFolder", "CommonStartupFolder", "Delayed",
+                    "CurrentUserRun", "LocalMachineRun", "LocalMachineRun32", "CurrentUserRunOnce",
+                    "LocalMachineRunOnce", "LocalMachineRunOnce32", "StartupFolder", "CommonStartupFolder", "Delayed",
                 }),
+                ["confirm"] = Prop("boolean", "删除需要显式传 true"),
             })),
 
         new("set_startup_enabled",
@@ -299,8 +333,8 @@ public static class Program
                 ["name"] = Prop("string", "启动项名称（可选，配合 location）"),
                 ["location"] = EnumProp("启动位置（可选）", new[]
                 {
-                    "CurrentUserRun", "LocalMachineRun", "CurrentUserRunOnce",
-                    "LocalMachineRunOnce", "StartupFolder", "CommonStartupFolder", "Delayed",
+                    "CurrentUserRun", "LocalMachineRun", "LocalMachineRun32", "CurrentUserRunOnce",
+                    "LocalMachineRunOnce", "LocalMachineRunOnce32", "StartupFolder", "CommonStartupFolder", "Delayed",
                 }),
                 ["enabled"] = Prop("boolean", "true 启用，false 禁用"),
             }, required: new[] { "enabled" })),
@@ -357,6 +391,7 @@ public static class Program
             Schema(new JsonObject
             {
                 ["queueId"] = Prop("string", "队列 id"),
+                ["confirm"] = Prop("boolean", "删除需要显式传 true"),
             }, required: new[] { "queueId" })),
 
         new("add_queue_item",
@@ -386,14 +421,33 @@ public static class Program
             {
                 ["queueId"] = Prop("string", "队列 id"),
                 ["name"] = Prop("string", "应用名称"),
+                ["confirm"] = Prop("boolean", "删除需要显式传 true"),
             }, required: new[] { "queueId", "name" })),
 
         new("start_queue",
-            "一键启动队列（后台按各自延迟依次启动）。",
+            "一键启动队列（后台按各自延迟依次启动）。返回 runId，可用 get_queue_run 查询进度。",
             Schema(new JsonObject
             {
                 ["queueId"] = Prop("string", "队列 id"),
             }, required: new[] { "queueId" })),
+
+        new("get_queue_run",
+            "查询一次队列执行的进度、各步骤状态与错误。",
+            Schema(new JsonObject
+            {
+                ["runId"] = Prop("string", "start_queue 返回的 runId"),
+            }, required: new[] { "runId" })),
+
+        new("list_queue_runs",
+            "列出最近的队列执行记录（最多 50 条）。",
+            Schema(new JsonObject())),
+
+        new("cancel_queue_run",
+            "取消尚未启动的队列步骤；已启动的应用不会被关闭。",
+            Schema(new JsonObject
+            {
+                ["runId"] = Prop("string", "要取消的 runId"),
+            }, required: new[] { "runId" })),
     };
 
     private static JsonObject Schema(JsonObject properties, string[]? required = null)
@@ -442,12 +496,30 @@ public static class Program
         var name = args?["name"]?.GetValue<string>() ?? "";
         var arguments = args?["arguments"] as JsonObject ?? new JsonObject();
 
+        var mutating = MutatingTools.Contains(name);
+
+        if (mutating && !_allowWrite)
+        {
+            Audit(name, arguments, ok: false, error: "read-only mode");
+            return ErrorTool(id,
+                "MCP 服务器当前为只读模式。只有以 --allow-write 启动后才能修改启动项或执行队列。");
+        }
+
+        if (mutating && DestructiveTools.Contains(name) &&
+            !(arguments["confirm"] is JsonValue confirmValue &&
+              confirmValue.TryGetValue<bool>(out var confirmed) && confirmed))
+        {
+            Audit(name, arguments, ok: false, error: "missing confirm=true");
+            return ErrorTool(id, "该操作会删除数据，请显式传入 confirm=true。");
+        }
+
         try
         {
-            return name switch
+            var response = name switch
             {
                 "list_startup_entries" => Result(id, TextContent(ListEntries())),
                 "get_startup_entry" => Result(id, TextContent(GetEntry(arguments))),
+                "inspect_entry" => Result(id, TextContent(InspectEntry(arguments))),
                 "add_startup_entry" => Result(id, TextContent(AddEntry(arguments))),
                 "remove_startup_entry" => Result(id, TextContent(RemoveEntry(arguments))),
                 "set_startup_enabled" => Result(id, TextContent(SetEnabled(arguments))),
@@ -464,20 +536,66 @@ public static class Program
                 "update_queue_item" => Result(id, TextContent(UpdateQueueItem(arguments))),
                 "remove_queue_item" => Result(id, TextContent(RemoveQueueItem(arguments))),
                 "start_queue" => Result(id, TextContent(StartQueue(arguments))),
+                "get_queue_run" => Result(id, TextContent(GetQueueRun(arguments))),
+                "list_queue_runs" => Result(id, TextContent(ListQueueRuns())),
+                "cancel_queue_run" => Result(id, TextContent(CancelQueueRun(arguments))),
                 _ => ErrorResponse(id, -32602, $"Unknown tool: {name}"),
             };
+
+            if (mutating)
+                Audit(name, arguments, ok: true, error: null);
+            return response;
         }
         catch (Exception ex)
         {
-            return Result(id, new JsonObject
+            if (mutating)
+                Audit(name, arguments, ok: false, error: ex.Message);
+            return ErrorTool(id, $"错误：{ex.Message}");
+        }
+    }
+
+    private static string ErrorTool(JsonNode? id, string message)
+        => Result(id, new JsonObject
+        {
+            ["content"] = new JsonArray(new JsonObject
             {
-                ["content"] = new JsonArray(new JsonObject
-                {
-                    ["type"] = "text",
-                    ["text"] = $"错误：{ex.Message}",
-                }),
-                ["isError"] = true,
-            });
+                ["type"] = "text",
+                ["text"] = message,
+            }),
+            ["isError"] = true,
+        });
+
+    /// <summary>Append one JSONL line for every mutating call; never let logging break a call.</summary>
+    private static void Audit(string tool, JsonObject arguments, bool ok, string? error)
+    {
+        try
+        {
+            var auditPath = Environment.GetEnvironmentVariable("STARTUPMANAGER_MCP_AUDIT");
+            if (string.IsNullOrWhiteSpace(auditPath))
+            {
+                var dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "StartupManager", "Logs");
+                auditPath = Path.Combine(dir, "mcp-audit.jsonl");
+            }
+
+            var auditDir = Path.GetDirectoryName(auditPath);
+            if (!string.IsNullOrEmpty(auditDir)) Directory.CreateDirectory(auditDir);
+
+            var line = new JsonObject
+            {
+                ["time"] = DateTimeOffset.Now.ToString("o"),
+                ["mode"] = _allowWrite ? "read-write" : "read-only",
+                ["tool"] = tool,
+                ["arguments"] = JsonNode.Parse(arguments.ToJsonString()),
+                ["ok"] = ok,
+                ["error"] = error,
+            };
+            File.AppendAllText(auditPath, line.ToJsonString() + Environment.NewLine);
+        }
+        catch
+        {
+            // Audit is best effort; a read-only disk must not break the tool call.
         }
     }
 
@@ -547,6 +665,30 @@ public static class Program
     }
 
     private static string GetEntry(JsonObject a) => Json(ToDto(Resolve(a)));
+
+    private static string InspectEntry(JsonObject a)
+    {
+        var entry = Resolve(a);
+        var signature = StartupManager.Core.Security.SignatureVerifier.Verify(entry.FilePath);
+        var logonDelay = StartupManager.Core.StartupImpact.EstimateLogonDelaySeconds(entry.FilePath);
+
+        return Json(new
+        {
+            entry = ToDto(entry),
+            fileExists = entry.FilePath is not null && File.Exists(entry.FilePath),
+            signature = new
+            {
+                status = signature.Status.ToString(),
+                publisher = signature.Publisher,
+                subject = signature.Subject,
+                error = signature.Error,
+            },
+            logonDelaySeconds = logonDelay,
+            note = logonDelay is null
+                ? "进程当前未运行，无法测量本次登录后的启动耗时。"
+                : "耗时 = 进程启动时间 - 本次系统启动时间（不是 Task Manager 的加权影响分）。",
+        });
+    }
 
     private static string AddEntry(JsonObject a)
     {
@@ -778,23 +920,207 @@ public static class Program
             when = it.DelaySeconds <= 0 ? "立即" : $"点击后 {it.DelaySeconds} 秒",
         }).ToList();
 
-        // Surface launch failures in the diagnostics channel: the core already mirrors
-        // each failed step to stderr, and this reporter adds an explicit per-step line so
-        // an LLM client / operator can see exactly which command failed and why.
-        var progress = new Progress<QueueManager.QueueRunProgress>(p =>
+        var run = new QueueRunInfo
         {
-            if (p.State == QueueManager.QueueRunState.Failed && p.ErrorDetail is not null)
-                Console.Error.WriteLine(
-                    $"[{ServerName}] start_queue 启动失败：{p.Step?.Name ?? "(队列级)"} — {p.ErrorDetail}");
+            Id = "run-" + Guid.NewGuid().ToString("N")[..10],
+            QueueId = queueId,
+            QueueName = q.Name,
+        };
+
+        lock (_queueRunsLock)
+        {
+            TrimRunsLocked();
+            _queueRuns[run.Id] = run;
+        }
+
+        var progress = new InlineProgress<QueueManager.QueueRunProgress>(
+            p => ApplyProgress(run, p));
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                QueueManager.StartQueue(q, progress, run.Cancellation.Token);
+            }
+            catch (Exception ex)
+            {
+                lock (_queueRunsLock)
+                {
+                    run.Status = "failed";
+                    run.Message = ex.Message;
+                    run.FinishedAt ??= DateTimeOffset.Now;
+                }
+                Console.Error.WriteLine($"[{ServerName}] start_queue crashed: {ex}");
+            }
+            finally
+            {
+                lock (_queueRunsLock)
+                {
+                    if (run.Status == "running")
+                    {
+                        run.Status = run.Cancellation.IsCancellationRequested ? "cancelled" : "completed";
+                        run.FinishedAt ??= DateTimeOffset.Now;
+                    }
+                }
+            }
         });
-        Task.Run(() => QueueManager.StartQueue(q, progress));
+
         return Json(new
         {
             ok = true,
+            runId = run.Id,
             queueId,
             started = enabled.Count,
-            note = "各项从点击时刻起按自身延迟依次启动（绝对延迟，互不累加）。",
+            note = "各项从点击时刻起按自身延迟依次启动（绝对延迟，互不累加）。用 get_queue_run 查询进度。",
             plan,
         });
+    }
+
+    private static string GetQueueRun(JsonObject a)
+    {
+        var runId = a["runId"]?.GetValue<string>()
+            ?? throw new StartupManagerException("缺少 runId。");
+        lock (_queueRunsLock)
+        {
+            if (!_queueRuns.TryGetValue(runId, out var run))
+                throw new StartupManagerException($"找不到执行记录 {runId}。");
+            return Json(RunDto(run));
+        }
+    }
+
+    private static string ListQueueRuns()
+    {
+        lock (_queueRunsLock)
+        {
+            var runs = _queueRuns.Values
+                .OrderByDescending(r => r.StartedAt)
+                .Take(50)
+                .Select(RunDto)
+                .ToList();
+            return Json(new { runs });
+        }
+    }
+
+    private static string CancelQueueRun(JsonObject a)
+    {
+        var runId = a["runId"]?.GetValue<string>()
+            ?? throw new StartupManagerException("缺少 runId。");
+
+        lock (_queueRunsLock)
+        {
+            if (!_queueRuns.TryGetValue(runId, out var run))
+                throw new StartupManagerException($"找不到执行记录 {runId}。");
+            if (run.Status is "completed" or "failed" or "cancelled")
+                throw new StartupManagerException($"该执行已结束（{run.Status}），无法取消。");
+
+            run.Status = "cancelling";
+            run.Message = "已请求取消，尚未启动的步骤会被跳过。";
+            run.Cancellation.Cancel();
+        }
+
+        return Json(new { ok = true, runId, status = "cancelling" });
+    }
+
+    private static void ApplyProgress(QueueRunInfo run, QueueManager.QueueRunProgress p)
+    {
+        lock (_queueRunsLock)
+        {
+            if (p.Step is not null)
+            {
+                var step = run.Steps.FirstOrDefault(s => s.Index == p.Step.Index && s.Total == p.Step.Total);
+                if (step is null)
+                {
+                    step = new QueueRunStepInfo
+                    {
+                        Name = p.Step.Name,
+                        DelaySeconds = p.Step.DelaySeconds,
+                        Index = p.Step.Index,
+                        Total = p.Step.Total,
+                    };
+                    run.Steps.Add(step);
+                }
+
+                step.State = p.State switch
+                {
+                    QueueManager.QueueRunState.Waiting => "waiting",
+                    QueueManager.QueueRunState.Launching => "launching",
+                    QueueManager.QueueRunState.Launched => "launched",
+                    QueueManager.QueueRunState.Failed => "failed",
+                    _ => step.State,
+                };
+                if (p.ErrorDetail is not null) step.Error = p.ErrorDetail;
+            }
+
+            if (!string.IsNullOrWhiteSpace(p.Message))
+                run.Message = p.Message;
+
+            if (p.State == QueueManager.QueueRunState.Finished)
+            {
+                run.Status = run.Cancellation.IsCancellationRequested ? "cancelled" : "completed";
+                run.FinishedAt = DateTimeOffset.Now;
+            }
+        }
+    }
+
+    private static object RunDto(QueueRunInfo run)
+        => new
+        {
+            runId = run.Id,
+            queueId = run.QueueId,
+            queueName = run.QueueName,
+            status = run.Status,
+            startedAt = run.StartedAt,
+            finishedAt = run.FinishedAt,
+            message = run.Message,
+            steps = run.Steps.Select(s => new
+            {
+                index = s.Index + 1,
+                total = s.Total,
+                name = s.Name,
+                delaySeconds = s.DelaySeconds,
+                state = s.State,
+                error = s.Error,
+            }).ToList(),
+        };
+
+    private static void TrimRunsLocked()
+    {
+        if (_queueRuns.Count < 50) return;
+        foreach (var old in _queueRuns.Values
+                     .Where(r => r.Status is not "running" and not "cancelling")
+                     .OrderBy(r => r.StartedAt)
+                     .Take(_queueRuns.Count - 49)
+                     .ToList())
+        {
+            _queueRuns.Remove(old.Id);
+        }
+    }
+
+    private sealed class InlineProgress<T>(Action<T> action) : IProgress<T>
+    {
+        public void Report(T value) => action(value);
+    }
+
+    private sealed class QueueRunInfo
+    {
+        public string Id { get; init; } = "";
+        public string QueueId { get; init; } = "";
+        public string QueueName { get; init; } = "";
+        public DateTimeOffset StartedAt { get; init; } = DateTimeOffset.Now;
+        public DateTimeOffset? FinishedAt { get; set; }
+        public string Status { get; set; } = "running";
+        public string? Message { get; set; }
+        public List<QueueRunStepInfo> Steps { get; } = new();
+        public CancellationTokenSource Cancellation { get; } = new();
+    }
+
+    private sealed class QueueRunStepInfo
+    {
+        public string Name { get; init; } = "";
+        public int DelaySeconds { get; init; }
+        public int Index { get; init; }
+        public int Total { get; init; }
+        public string State { get; set; } = "pending";
+        public string? Error { get; set; }
     }
 }

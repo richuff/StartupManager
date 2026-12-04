@@ -76,6 +76,11 @@ public class QueueManager
         public List<StartupQueue> Queues { get; set; } = new();
     }
 
+    private static readonly JsonSerializerOptions ReadOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
     private QueueStoreFile ReadStore()
     {
         try
@@ -93,11 +98,11 @@ public class QueueManager
             {
                 return new QueueStoreFile
                 {
-                    Queues = JsonSerializer.Deserialize<List<StartupQueue>>(json) ?? new(),
+                    Queues = JsonSerializer.Deserialize<List<StartupQueue>>(json, ReadOptions) ?? new(),
                 };
             }
 
-            var store = JsonSerializer.Deserialize<QueueStoreFile>(json);
+            var store = JsonSerializer.Deserialize<QueueStoreFile>(json, ReadOptions);
             if (store is null) return new QueueStoreFile();
             store.Queues ??= new();
             return store;
@@ -610,12 +615,15 @@ public class QueueManager
     }
 
     /// <summary>Launch every enabled item of a queue, waiting its own delay from start (background-safe).</summary>
-    public static void StartQueue(StartupQueue queue, IProgress<QueueRunProgress>? progress = null)
+    /// <param name="cancellationToken">Cancel remaining steps (already launched apps keep running).</param>
+    public static void StartQueue(StartupQueue queue, IProgress<QueueRunProgress>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         var enabled = queue.Items.Where(i => i.Enabled).OrderBy(i => i.Order).ToList();
         var total = enabled.Count;
         var start = DateTime.UtcNow;
         var failures = 0;
+        var launched = 0;
 
         progress?.Report(new QueueRunProgress
         {
@@ -631,8 +639,28 @@ public class QueueManager
             return;
         }
 
+        if (cancellationToken.IsCancellationRequested)
+        {
+            progress?.Report(new QueueRunProgress
+            {
+                State = QueueRunState.Finished,
+                Message = "已取消，未启动任何应用。",
+            });
+            return;
+        }
+
         for (var idx = 0; idx < enabled.Count; idx++)
         {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                progress?.Report(new QueueRunProgress
+                {
+                    State = QueueRunState.Finished,
+                    Message = $"已取消：已启动 {launched}/{total} 项。",
+                });
+                return;
+            }
+
             var it = enabled[idx];
             var elapsed = (DateTime.UtcNow - start).TotalSeconds;
             var wait = (int)(it.DelaySeconds - elapsed);
@@ -653,7 +681,19 @@ public class QueueManager
                     Step = step,
                     Message = $"等待 {wait} 秒后启动「{it.Name}」…",
                 });
-                Thread.Sleep(TimeSpan.FromSeconds(wait));
+
+                // WaitOne returns true when cancellation is signaled, so a cancel takes
+                // effect immediately instead of after the full delay.
+                if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(wait)))
+                {
+                    progress?.Report(new QueueRunProgress
+                    {
+                        State = QueueRunState.Finished,
+                        Step = step,
+                        Message = $"已取消：已启动 {launched}/{total} 项，未启动「{it.Name}」。",
+                    });
+                    return;
+                }
             }
 
             progress?.Report(new QueueRunProgress
@@ -698,6 +738,10 @@ public class QueueManager
                 // Also mirror to stderr so headless callers (MCP / CLI / logs) see the cause.
                 Console.Error.WriteLine(
                     $"[QueueManager] 启动失败：「{it.Name}」 命令={it.Command}\n  {detail}");
+            }
+            else
+            {
+                launched++;
             }
 
             progress?.Report(new QueueRunProgress
