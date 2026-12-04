@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -20,6 +21,12 @@ public class QueueManager
     private readonly List<StartupQueue> _queues = new();
     private readonly string _storePath;
 
+    /// <summary>Cross-process mutex so the GUI and the MCP server never overwrite each other.</summary>
+    private readonly Mutex _storeMutex;
+
+    /// <summary>Revision of the on-disk document this instance last read/wrote.</summary>
+    private int _revision;
+
     /// <summary>
     /// When true, <see cref="Save"/> writes straight to the store file without staging a
     /// temp file and moving it. Useful when creating new files is blocked but overwriting
@@ -37,6 +44,14 @@ public class QueueManager
     {
         _storePath = storePath;
         DirectWrite = directWrite;
+        _storeMutex = new Mutex(false, BuildMutexName(storePath));
+    }
+
+    private static string BuildMutexName(string storePath)
+    {
+        var full = Path.GetFullPath(storePath).ToLowerInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(full)))[..16];
+        return $@"Local\StartupManager.Queues.{hash}";
     }
 
     public IReadOnlyList<StartupQueue> Queues => _queues;
@@ -48,23 +63,118 @@ public class QueueManager
 
     public void Load()
     {
+        var store = ReadStore();
+        _queues.Clear();
+        _queues.AddRange(store.Queues);
+        _revision = store.Revision;
+    }
+
+    private sealed class QueueStoreFile
+    {
+        public int SchemaVersion { get; set; } = 1;
+        public int Revision { get; set; }
+        public List<StartupQueue> Queues { get; set; } = new();
+    }
+
+    private QueueStoreFile ReadStore()
+    {
         try
         {
-            if (!File.Exists(_storePath)) return;
-            // Share.Write|Delete so a concurrent atomic replace (another process) is not blocked,
-            // and we are not blocked by it either.
+            if (!File.Exists(_storePath)) return new QueueStoreFile();
+
             using var fs = new FileStream(_storePath, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs, Encoding.UTF8);
             var json = reader.ReadToEnd();
-            var data = JsonSerializer.Deserialize<List<StartupQueue>>(json);
-            _queues.Clear();
-            if (data is not null) _queues.AddRange(data);
+            if (string.IsNullOrWhiteSpace(json)) return new QueueStoreFile();
+
+            // Older builds wrote a bare array; keep reading those files.
+            if (json.TrimStart().StartsWith("[", StringComparison.Ordinal))
+            {
+                return new QueueStoreFile
+                {
+                    Queues = JsonSerializer.Deserialize<List<StartupQueue>>(json) ?? new(),
+                };
+            }
+
+            var store = JsonSerializer.Deserialize<QueueStoreFile>(json);
+            if (store is null) return new QueueStoreFile();
+            store.Queues ??= new();
+            return store;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[QueueManager] load failed: {ex}");
+            return new QueueStoreFile();
         }
+    }
+
+    /// <summary>
+    /// Run a mutation under the cross-process lock:
+    /// 1) read the latest document; 2) merge external changes into our instances;
+    /// 3) apply the action; 4) write with an incremented revision.
+    /// This keeps GUI/MCP edits from silently overwriting each other.
+    /// </summary>
+    private T Mutate<T>(Func<T> action)
+    {
+        var locked = false;
+        try
+        {
+            try
+            {
+                locked = _storeMutex.WaitOne(TimeSpan.FromSeconds(10));
+            }
+            catch (AbandonedMutexException)
+            {
+                locked = true; // previous owner crashed; we hold it now
+            }
+
+            if (!locked)
+                Console.Error.WriteLine("[QueueManager] 等待队列文件锁超时，继续以当前状态写入。");
+
+            var disk = ReadStore();
+            if (disk.Revision != _revision)
+                MergeInPlace(disk);
+
+            var result = action();
+            _revision = Math.Max(_revision, disk.Revision) + 1;
+            Save();
+            return result;
+        }
+        finally
+        {
+            if (locked) _storeMutex.ReleaseMutex();
+        }
+    }
+
+    /// <summary>Apply another process's document onto our live object graph.</summary>
+    private void MergeInPlace(QueueStoreFile disk)
+    {
+        for (var i = _queues.Count - 1; i >= 0; i--)
+        {
+            if (disk.Queues.All(q => q.Id != _queues[i].Id))
+                _queues.RemoveAt(i);
+        }
+
+        foreach (var incoming in disk.Queues)
+        {
+            var local = _queues.FirstOrDefault(q => q.Id == incoming.Id);
+            if (local is null)
+            {
+                _queues.Add(incoming);
+                continue;
+            }
+
+            if (!string.Equals(local.Name, incoming.Name, StringComparison.Ordinal))
+                local.Name = incoming.Name;
+
+            // Keep the same ObservableCollection instance the UI is bound to.
+            local.Items.Clear();
+            foreach (var item in incoming.Items)
+                local.Items.Add(item);
+        }
+
+        _revision = disk.Revision;
     }
 
     /// <summary>Last persistence error (null when the most recent save succeeded).</summary>
@@ -90,7 +200,8 @@ public class QueueManager
     /// </summary>
     public void Save()
     {
-        var json = JsonSerializer.Serialize(_queues, new JsonSerializerOptions { WriteIndented = true });
+        var payload = new QueueStoreFile { Revision = _revision, Queues = _queues };
+        var json = JsonSerializer.Serialize(payload, new JsonSerializerOptions { WriteIndented = true });
 
         var dir = Path.GetDirectoryName(_storePath);
 
@@ -106,8 +217,11 @@ public class QueueManager
         // ---- 1) write into %TEMP%, then move onto the store ----
         for (var attempt = 0; attempt < SaveAttempts; attempt++)
         {
+            // Stage in the store directory so the final move stays on one volume and is atomic.
+            // (%TEMP% may live on another drive, where File.Move is a copy + delete.)
+            var tempDir = string.IsNullOrEmpty(dir) ? Path.GetTempPath() : dir;
             var tmp = Path.Combine(
-                Path.GetTempPath(),
+                tempDir,
                 $"startupmanager-queues-{Environment.ProcessId}-{Guid.NewGuid():N}.tmp");
             try
             {
@@ -286,11 +400,13 @@ public class QueueManager
             catch { /* best effort */ }
         }
 
-        // Current location: %TEMP%\startupmanager-queues-*.tmp
+        // Current location: <store dir>\startupmanager-queues-*.tmp
+        var storeDir = Path.GetDirectoryName(_storePath);
+        if (!string.IsNullOrEmpty(storeDir))
+            Sweep(storeDir, "startupmanager-queues-*.tmp");
         Sweep(Path.GetTempPath(), "startupmanager-queues-*.tmp");
 
         // Legacy location: <store dir>\queues.json.<pid>.<hash>.tmp
-        var storeDir = Path.GetDirectoryName(_storePath);
         if (!string.IsNullOrEmpty(storeDir))
             Sweep(storeDir, Path.GetFileName(_storePath) + ".*.tmp");
     }
@@ -298,66 +414,68 @@ public class QueueManager
     public StartupQueue AddQueue(string name)
     {
         var q = new StartupQueue { Name = name };
-        _queues.Add(q);
-        Save();
-        return q;
+        return Mutate(() => { _queues.Add(q); return q; });
     }
 
     public void RemoveQueue(string id)
-    {
-        _queues.RemoveAll(q => q.Id == id);
-        Save();
-    }
+        => Mutate(() => { _queues.RemoveAll(q => q.Id == id); return true; });
 
     public void RenameQueue(string id, string name)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == id);
-        if (q is not null) { q.Name = name; Save(); }
-    }
+        => Mutate(() =>
+        {
+            var q = _queues.FirstOrDefault(x => x.Id == id);
+            if (q is not null) q.Name = name;
+            return true;
+        });
 
     public void AddItem(string queueId, string name, string command, bool enabled, int delaySeconds)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == queueId);
-        if (q is null) return;
-        // de-duplicate by executable path so the same .exe can't appear twice
-        var exe = NormalizeExe(command);
-        if (exe is not null && q.Items.Any(i => NormalizeExe(i.Command) == exe))
-            return;
-        q.Items.Add(new QueueItem
+        => Mutate(() =>
         {
-            Name = name,
-            Command = command,
-            Enabled = enabled,
-            DelaySeconds = delaySeconds,
-            Order = q.Items.Count,
+            var q = _queues.FirstOrDefault(x => x.Id == queueId);
+            if (q is null) return false;
+
+            // de-duplicate by executable path so the same .exe can't appear twice
+            var exe = NormalizeExe(command);
+            if (exe is not null && q.Items.Any(i => NormalizeExe(i.Command) == exe))
+                return false;
+
+            q.Items.Add(new QueueItem
+            {
+                Name = name,
+                Command = command,
+                Enabled = enabled,
+                DelaySeconds = delaySeconds,
+                Order = q.Items.Count,
+            });
+            return true;
         });
-        Save();
-    }
 
     private static string? NormalizeExe(string command)
         => StartupEntry.SplitCommandLine(command).Exe?.Trim().Trim('"').ToLowerInvariant();
 
     public void RemoveItem(string queueId, string itemName)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == queueId);
-        if (q is null) return;
-        for (var i = q.Items.Count - 1; i >= 0; i--)
-            if (q.Items[i].Name == itemName) q.Items.RemoveAt(i);
-        Save();
-    }
+        => Mutate(() =>
+        {
+            var q = _queues.FirstOrDefault(x => x.Id == queueId);
+            if (q is null) return false;
+            for (var i = q.Items.Count - 1; i >= 0; i--)
+                if (q.Items[i].Name == itemName) q.Items.RemoveAt(i);
+            return true;
+        });
 
     public void UpdateItem(string queueId, QueueItem item)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == queueId);
-        var existing = q?.Items.FirstOrDefault(i => i.Name == item.Name);
-        if (existing is not null)
+        => Mutate(() =>
         {
-            existing.Command = item.Command;
-            existing.Enabled = item.Enabled;
-            existing.DelaySeconds = item.DelaySeconds;
-        }
-        Save();
-    }
+            var q = _queues.FirstOrDefault(x => x.Id == queueId);
+            var existing = q?.Items.FirstOrDefault(i => i.Name == item.Name);
+            if (existing is not null)
+            {
+                existing.Command = item.Command;
+                existing.Enabled = item.Enabled;
+                existing.DelaySeconds = item.DelaySeconds;
+            }
+            return true;
+        });
 
     /// <summary>
     /// Replace an item's editable fields, looked up by its current name so a rename
@@ -371,29 +489,28 @@ public class QueueManager
         string command,
         int delaySeconds,
         bool enabled)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == queueId);
-        if (q is null) return "找不到该队列。";
+        => Mutate(() =>
+        {
+            var q = _queues.FirstOrDefault(x => x.Id == queueId);
+            if (q is null) return "找不到该队列。";
 
-        var item = q.Items.FirstOrDefault(i => i.Name == currentName);
-        if (item is null) return $"队列中找不到 “{currentName}”。";
+            var item = q.Items.FirstOrDefault(i => i.Name == currentName);
+            if (item is null) return $"队列中找不到 “{currentName}”。";
 
-        if (string.IsNullOrWhiteSpace(newName)) return "名称不能为空。";
-        if (string.IsNullOrWhiteSpace(command)) return "命令不能为空。";
+            if (string.IsNullOrWhiteSpace(newName)) return "名称不能为空。";
+            if (string.IsNullOrWhiteSpace(command)) return "命令不能为空。";
 
-        var renamed = !string.Equals(newName, currentName, StringComparison.Ordinal);
-        if (renamed && q.Items.Any(i => !ReferenceEquals(i, item) &&
-                                        string.Equals(i.Name, newName, StringComparison.Ordinal)))
-            return $"已存在名为 “{newName}” 的项，请换一个名称。";
+            var renamed = !string.Equals(newName, currentName, StringComparison.Ordinal);
+            if (renamed && q.Items.Any(i => !ReferenceEquals(i, item) &&
+                                            string.Equals(i.Name, newName, StringComparison.Ordinal)))
+                return $"已存在名为 “{newName}” 的项，请换一个名称。";
 
-        item.Name = newName;
-        item.Command = command;
-        item.DelaySeconds = delaySeconds < 0 ? 0 : delaySeconds;
-        item.Enabled = enabled;
-
-        Save();
-        return null;
-    }
+            item.Name = newName;
+            item.Command = command;
+            item.DelaySeconds = delaySeconds < 0 ? 0 : delaySeconds;
+            item.Enabled = enabled;
+            return (string?)null;
+        });
 
     /// <summary>
     /// Move an item to a new position and renumber every item's Order so the new
@@ -401,25 +518,24 @@ public class QueueManager
     /// </summary>
     /// <returns>True when something actually moved.</returns>
     public bool MoveItem(string queueId, int fromIndex, int toIndex)
-    {
-        var q = _queues.FirstOrDefault(x => x.Id == queueId);
-        if (q is null) return false;
+        => Mutate(() =>
+        {
+            var q = _queues.FirstOrDefault(x => x.Id == queueId);
+            if (q is null) return false;
 
-        var count = q.Items.Count;
-        if (fromIndex < 0 || fromIndex >= count) return false;
+            var count = q.Items.Count;
+            if (fromIndex < 0 || fromIndex >= count) return false;
 
-        // Clamp instead of failing: dropping past the last row is a normal gesture.
-        toIndex = Math.Clamp(toIndex, 0, count - 1);
-        if (fromIndex == toIndex) return false;
+            // Clamp instead of failing: dropping past the last row is a normal gesture.
+            toIndex = Math.Clamp(toIndex, 0, count - 1);
+            if (fromIndex == toIndex) return false;
 
-        q.Items.Move(fromIndex, toIndex);
+            q.Items.Move(fromIndex, toIndex);
 
-        for (var i = 0; i < q.Items.Count; i++)
-            q.Items[i].Order = i;
-
-        Save();
-        return true;
-    }
+            for (var i = 0; i < q.Items.Count; i++)
+                q.Items[i].Order = i;
+            return true;
+        });
 
     /// <summary>One step of a queue run, reported to the UI so it can draw a timeline.</summary>
     public sealed class QueueRunStep

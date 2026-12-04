@@ -1,6 +1,7 @@
-using System.Text.Json;
+using System.Threading;
 using Microsoft.Win32;
 using StartupManager.Core.Models;
+using StartupManager.Core.Storage;
 
 namespace StartupManager.Core.Providers;
 
@@ -13,10 +14,20 @@ namespace StartupManager.Core.Providers;
 /// </summary>
 public class DelayedStartupProvider : IStartupProvider
 {
-    private static readonly string ManifestDir =
+    private static readonly string DefaultManifestDir =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "StartupManager", "Delayed");
-    private static readonly string ManifestPath = Path.Combine(ManifestDir, "manifest.json");
+    private static readonly string DefaultManifestPath = Path.Combine(DefaultManifestDir, "manifest.json");
+
+    private static string? _manifestPathOverride;
+
+    /// <summary>Active manifest path (tests may redirect it).</summary>
+    internal static string ManifestPath => _manifestPathOverride ?? DefaultManifestPath;
+
+    /// <summary>Redirect the manifest for isolated tests. Pass null to restore the default.</summary>
+    internal static void UseManifestPathForTests(string? path) => _manifestPathOverride = path;
+
+    private static readonly Mutex LauncherMutex = new(false, @"Local\StartupManager.DelayedLauncher");
 
     public EntryLocation Location => EntryLocation.Delayed;
 
@@ -24,24 +35,22 @@ public class DelayedStartupProvider : IStartupProvider
 
     private static List<DelayedRecord> ReadManifest()
     {
-        try
+        var result = AtomicJsonFile.Read<List<DelayedRecord>>(ManifestPath);
+
+        if (result.Value is not null)
         {
-            if (!File.Exists(ManifestPath)) return new List<DelayedRecord>();
-            var json = File.ReadAllText(ManifestPath);
-            return JsonSerializer.Deserialize<List<DelayedRecord>>(json) ?? new List<DelayedRecord>();
+            if (result.UsedBackup)
+                Log($"清单损坏或缺失，已从备份恢复（{result.Error ?? "主文件不存在"}）。");
+            return result.Value;
         }
-        catch
-        {
-            return new List<DelayedRecord>();
-        }
+
+        if (result.Error is not null)
+            Log($"清单读取失败，未加载任何延迟项：{result.Error}");
+        return new List<DelayedRecord>();
     }
 
     private static void WriteManifest(List<DelayedRecord> records)
-    {
-        Directory.CreateDirectory(ManifestDir);
-        var json = JsonSerializer.Serialize(records, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(ManifestPath, json);
-    }
+        => AtomicJsonFile.Write(ManifestPath, records);
 
     public IReadOnlyList<StartupEntry> Enumerate()
     {
@@ -129,32 +138,93 @@ public class DelayedStartupProvider : IStartupProvider
     /// Called by the delay-launcher: actually start every enabled delayed entry.
     /// Each item waits its own configured delay measured from login time
     /// (absolute delay), not chained cumulatively.
+    ///
+    /// A per-session mutex prevents two launchers (logon + manual "launch now")
+    /// from starting the same programs twice, and every outcome is written to
+    /// %LocalAppData%\StartupManager\Logs\delayed.log instead of being swallowed.
     /// </summary>
     public static void LaunchAllDelayed()
     {
-        var records = ReadManifest();
-        var start = DateTime.UtcNow;
-        foreach (var r in records.Where(r => r.Enabled))
+        var ownsMutex = false;
+        try
         {
-            var elapsed = (DateTime.UtcNow - start).TotalSeconds;
-            var wait = (int)(r.DelaySeconds - elapsed);
-            if (wait > 0)
-                Thread.Sleep(TimeSpan.FromSeconds(wait));
-            try
-            {
-                var (exe, args) = StartupEntry.SplitCommandLine(r.Command);
-                if (exe is null) continue;
-                var psi = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = exe,
-                    Arguments = args ?? "",
-                    UseShellExecute = true,
-                    WindowStyle = System.Diagnostics.ProcessWindowStyle.Normal,
-                };
-                System.Diagnostics.Process.Start(psi);
-            }
-            catch { /* best effort */ }
+            ownsMutex = LauncherMutex.WaitOne(0);
         }
+        catch (AbandonedMutexException)
+        {
+            // Previous launcher died without releasing it; we own it now.
+            ownsMutex = true;
+        }
+
+        if (!ownsMutex)
+        {
+            Log("另一个延迟启动器正在运行，本次跳过。");
+            return;
+        }
+
+        try
+        {
+            var records = ReadManifest().Where(r => r.Enabled).ToList();
+            var start = DateTime.UtcNow;
+
+            foreach (var r in records)
+            {
+                var elapsed = (DateTime.UtcNow - start).TotalSeconds;
+                var wait = (int)(r.DelaySeconds - elapsed);
+                if (wait > 0)
+                    Thread.Sleep(TimeSpan.FromSeconds(wait));
+
+                try
+                {
+                    var (exe, args) = StartupEntry.SplitCommandLine(r.Command);
+                    if (exe is null)
+                    {
+                        Log($"跳过「{r.Name}」：命令为空或无法解析。");
+                        continue;
+                    }
+
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = exe,
+                        Arguments = args ?? "",
+                        UseShellExecute = true,
+                        WindowStyle = System.Diagnostics.ProcessWindowStyle.Normal,
+                    };
+                    System.Diagnostics.Process.Start(psi);
+                    Log($"已启动「{r.Name}」：{r.Command}");
+                }
+                catch (Exception ex)
+                {
+                    Log($"启动失败「{r.Name}」：{QueueManager.DescribeLaunchError(ex)}");
+                }
+            }
+        }
+        finally
+        {
+            if (ownsMutex) LauncherMutex.ReleaseMutex();
+        }
+    }
+
+    private static readonly string LogPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "StartupManager", "Logs", "delayed.log");
+
+    /// <summary>Best-effort diagnostics: stderr plus a rotating-by-day log file.</summary>
+    private static void Log(string message)
+    {
+        try
+        {
+            Console.Error.WriteLine($"[DelayedStartup] {message}");
+        }
+        catch { /* no console in GUI mode */ }
+
+        try
+        {
+            var dir = Path.GetDirectoryName(LogPath);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.AppendAllText(LogPath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {message}{Environment.NewLine}");
+        }
+        catch { /* logging must never break launching */ }
     }
 
     /// <summary>Install / remove the injected self-start entry. Public so the GUI can toggle it.</summary>

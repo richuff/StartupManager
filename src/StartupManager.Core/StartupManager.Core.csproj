@@ -9,4 +9,8 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="StartupManager.Tests" />
+  </ItemGroup>
+
 </Project>

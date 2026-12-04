@@ -99,7 +99,6 @@ public class RegistryStartupProvider : IStartupProvider
 
     public void SetEnabled(StartupEntry entry, bool enabled)
     {
-        if (enabled == entry.Enabled) return;
         if (!CanWrite)
             throw new StartupManagerException($"没有权限修改 {Location.Describe()}，请尝试以管理员身份运行。");
 
@@ -110,29 +109,49 @@ public class RegistryStartupProvider : IStartupProvider
             return;
         }
 
+        // Do not compare against entry.Enabled: the caller may hold a stale snapshot
+        // (e.g. toggling twice after an external change). The move is a no-op when the
+        // value is not in the source key, so reading the registry is unnecessary.
         if (enabled)
         {
             // Move from disabled subkey back to Run key.
-            using var from = Open(_disabledSubKey, writable: true);
-            var value = from.GetValue(entry.Name)?.ToString();
-            if (value is not null)
-            {
-                using var to = Open(_subKey, writable: true);
-                to.SetValue(entry.Name, value, RegistryValueKind.String);
-                from.DeleteValue(entry.Name, throwOnMissingValue: false);
-            }
+            MoveValue(entry.Name, _disabledSubKey, _subKey);
         }
         else
         {
             // Move from Run key to disabled subkey.
-            using var from = Open(_subKey, writable: true);
-            var value = from.GetValue(entry.Name)?.ToString();
-            if (value is not null)
-            {
-                using var to = Open(_disabledSubKey, writable: true);
-                to.SetValue(entry.Name, value, RegistryValueKind.String);
-                from.DeleteValue(entry.Name, throwOnMissingValue: false);
-            }
+            MoveValue(entry.Name, _subKey, _disabledSubKey);
+        }
+    }
+
+    /// <summary>
+    /// Move a value between keys while preserving its original type and unexpanded
+    /// text. Reading with the default overload expands REG_EXPAND_SZ, and writing the
+    /// result back as a plain string would silently turn "%APPDATA%\x.exe" into an
+    /// absolute path (and change the value kind).
+    /// </summary>
+    private void MoveValue(string name, string fromSubKey, string toSubKey)
+    {
+        using var from = Open(fromSubKey, writable: true);
+        var raw = from.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (raw is null) return;
+
+        var kind = GetValueKindSafe(from, name);
+        using var to = Open(toSubKey, writable: true);
+        to.SetValue(name, raw, kind);
+        from.DeleteValue(name, throwOnMissingValue: false);
+    }
+
+    private static RegistryValueKind GetValueKindSafe(RegistryKey key, string name)
+    {
+        try
+        {
+            var kind = key.GetValueKind(name);
+            return kind == RegistryValueKind.Unknown ? RegistryValueKind.String : kind;
+        }
+        catch
+        {
+            return RegistryValueKind.String;
         }
     }
 

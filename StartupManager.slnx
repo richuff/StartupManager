@@ -5,4 +5,7 @@
     <Project Path="src/StartupManager.Gui/StartupManager.Gui.csproj" />
     <Project Path="src/StartupManager.Mcp/StartupManager.Mcp.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="src/StartupManager.Tests/StartupManager.Tests.csproj" />
+  </Folder>
 </Solution>

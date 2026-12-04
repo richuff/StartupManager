@@ -53,41 +53,74 @@ public class StartupEntry
         }
     }
 
-    /// <summary>Split a command line into the executable and its arguments.</summary>
+    /// <summary>
+    /// Split a command line into the executable and its arguments.
+    ///
+    /// Quoted executables are unambiguous. For unquoted commands we first trust the
+    /// first token; when that is not an existing file we look for the longest prefix
+    /// that is, so "C:\Program Files\App\app.exe -x" is not truncated to "C:\Program".
+    /// </summary>
     public static (string? Exe, string? Args) SplitCommandLine(string? command)
     {
         if (string.IsNullOrWhiteSpace(command)) return (null, null);
-        var exe = TryExtractExecutable(command);
-        if (exe is null) return (null, null);
-        var idx = IndexOfArgument(command, exe);
-        var args = idx >= 0 ? command[idx..].Trim() : "";
-        return (exe, string.IsNullOrEmpty(args) ? null : args);
-    }
-
-    private static int IndexOfArgument(string command, string exe)
-    {
-        var trimmed = command.TrimStart();
-        var quoted = trimmed.StartsWith("\"", StringComparison.Ordinal);
-        if (quoted)
-        {
-            var close = trimmed.IndexOf('"', 1);
-            if (close < 0) return -1;
-            return close + 1;
-        }
-        return trimmed.IndexOf(' ');
-    }
-
-    public static string? TryExtractExecutable(string? command)
-    {
-        if (string.IsNullOrWhiteSpace(command)) return null;
         var trimmed = command.Trim();
+
         if (trimmed.StartsWith("\"", StringComparison.Ordinal))
         {
             var close = trimmed.IndexOf('"', 1);
-            if (close < 0) return trimmed[1..];
-            return trimmed.Substring(1, close - 1);
+            if (close < 0)
+                return (ExpandExecutable(trimmed[1..]), null);
+
+            var quotedExe = trimmed[1..close];
+            var quotedArgs = trimmed[(close + 1)..].Trim();
+            return (ExpandExecutable(quotedExe), quotedArgs.Length == 0 ? null : quotedArgs);
         }
-        var space = trimmed.IndexOf(' ');
-        return space < 0 ? trimmed : trimmed[..space];
+
+        var split = FindExecutableSplit(trimmed);
+        var exe = trimmed[..split].Trim();
+        var args = trimmed[split..].Trim();
+        return (ExpandExecutable(exe), args.Length == 0 ? null : args);
+    }
+
+    /// <summary>Return the executable portion of a command line (never includes arguments).</summary>
+    public static string? TryExtractExecutable(string? command)
+        => SplitCommandLine(command).Exe;
+
+    private static string? ExpandExecutable(string exe)
+    {
+        var expanded = Environment.ExpandEnvironmentVariables(exe.Trim());
+        return expanded.Length == 0 ? null : expanded;
+    }
+
+    /// <summary>Index where the executable token ends and the arguments begin.</summary>
+    private static int FindExecutableSplit(string trimmed)
+    {
+        var firstSpace = trimmed.IndexOf(' ');
+        if (firstSpace < 0) return trimmed.Length;
+
+        var firstToken = trimmed[..firstSpace];
+        if (LooksLikeExistingFile(firstToken)) return firstSpace;
+
+        // Unquoted path containing spaces: try progressively longer prefixes.
+        for (var i = firstSpace + 1; i < trimmed.Length; i++)
+        {
+            if (trimmed[i] != ' ') continue;
+            if (LooksLikeExistingFile(trimmed[..i])) return i;
+        }
+
+        return firstSpace; // bare command resolved via PATH: keep the first token
+    }
+
+    private static bool LooksLikeExistingFile(string candidate)
+    {
+        try
+        {
+            var expanded = Environment.ExpandEnvironmentVariables(candidate.Trim());
+            return expanded.Length > 0 && File.Exists(expanded);
+        }
+        catch
+        {
+            return false;
+        }
     }
 }
