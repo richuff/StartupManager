@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Data;
 using StartupManager.Core;
 using StartupManager.Core.Models;
+using StartupManager.Gui.Dialogs;
 
 namespace StartupManager.Gui;
 
@@ -69,6 +70,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasActiveFilter));
             ApplyFilter();
+            EntriesVisualRefreshRequested?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -81,6 +83,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
             OnPropertyChanged();
             OnPropertyChanged(nameof(HasActiveFilter));
             ApplyFilter();
+            EntriesVisualRefreshRequested?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -111,6 +114,11 @@ public class MainWindowViewModel : INotifyPropertyChanged
     }
 
     public bool IsAdmin => StartupService.IsAdministrator();
+
+    public bool HasDelayedEntries => DelayedEntries.Count > 0;
+
+    /// <summary>Raised when the entry grid finishes loading or a dropdown filter changes (for subtle container fade).</summary>
+    public event EventHandler? EntriesVisualRefreshRequested;
 
     /// <summary>Whether the delay-launcher is injected into the current user's logon.</summary>
     public bool DelayedSelfStarterOn
@@ -193,6 +201,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
             if (ReferenceEquals(_selectedQueue, value)) return;
             _selectedQueue = value;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanStartSelectedQueue));
 
             // Switching queues must rebuild the timeline, otherwise "执行过程" keeps
             // showing the previously selected queue's steps.
@@ -215,6 +224,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         ApplySort();
         foreach (var q in _service.Queues.Queues)
             Queues.Add(q);
+        SelectedQueue = Queues.FirstOrDefault();
         foreach (var s in _service.McpServers.Servers)
             McpServers.Add(s);
         SelectedMcpServer = McpServers.FirstOrDefault();
@@ -328,10 +338,12 @@ public class MainWindowViewModel : INotifyPropertyChanged
         DelayedEntries.Clear();
         foreach (var e in entries.Where(e => e.Location == EntryLocation.Delayed))
             DelayedEntries.Add(e);
+        OnPropertyChanged(nameof(HasDelayedEntries));
 
         DelayedSelfStarterOn = selfStarter;
         IsBusy = false;
         ApplyFilter();
+        EntriesVisualRefreshRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private static StartupStats BuildStats(IReadOnlyList<StartupEntry> entries)
@@ -407,8 +419,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
 
             if (!result.Success)
             {
-                MessageBox.Show(result.Error ?? "管理员操作失败。", "操作失败",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppDialog.Warning("操作失败", result.Error ?? "管理员操作失败。");
                 Status = result.Error ?? "操作失败";
                 return;
             }
@@ -426,7 +437,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -441,7 +452,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -482,8 +493,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
                 }
                 if (!result.Success)
                 {
-                    MessageBox.Show(result.Error ?? "管理员操作失败。", "操作失败",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppDialog.Warning("操作失败", result.Error ?? "管理员操作失败。");
                     Status = result.Error ?? "操作失败";
                     return;
                 }
@@ -498,8 +508,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
 
         if (errors.Count > 0)
         {
-            MessageBox.Show(string.Join("\n", errors), "部分操作失败",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("部分操作失败", $"有 {errors.Count} 项未能完成操作。", detail: string.Join("\n", errors));
             Status = $"已{(enabled ? "启用" : "禁用")} {targets.Count - errors.Count} 项，失败 {errors.Count} 项";
         }
         else
@@ -544,8 +553,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
                 }
                 if (!result.Success)
                 {
-                    MessageBox.Show(result.Error ?? "管理员操作失败。", "删除失败",
-                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    AppDialog.Warning("删除失败", result.Error ?? "管理员操作失败。");
                     Status = result.Error ?? "删除失败";
                     return;
                 }
@@ -560,8 +568,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
 
         if (errors.Count > 0)
         {
-            MessageBox.Show(string.Join("\n", errors), "部分删除失败",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("部分删除失败", $"有 {errors.Count} 项未能删除。", detail: string.Join("\n", errors));
             Status = $"已删除 {targets.Count - errors.Count} 项，失败 {errors.Count} 项";
         }
         else
@@ -584,10 +591,10 @@ public class MainWindowViewModel : INotifyPropertyChanged
             if (!landed)
             {
                 var where = location.Describe();
-                MessageBox.Show(
-                    $"“{name}” 未能写入 {where}。\n\n" +
-                    "写入调用没有报错，但重新读取时该条目不存在，通常是被安全软件拦截或进程权限不足。",
-                    "添加未生效", MessageBoxButton.OK, MessageBoxImage.Warning);
+                AppDialog.Warning(
+                    "添加未生效",
+                    $"“{name}” 未能写入 {where}。",
+                    detail: "写入调用没有报错，但重新读取时该条目不存在，通常是被安全软件拦截或进程权限不足。");
                 Status = $"添加未生效：{name}（{where}）";
                 return;
             }
@@ -596,7 +603,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "添加失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("添加失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -615,7 +622,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "添加失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("添加失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -630,7 +637,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -648,7 +655,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -659,7 +666,8 @@ public class MainWindowViewModel : INotifyPropertyChanged
         {
             if (!_service.HasDelayedEntries() && !DelayedSelfStarterOn)
             {
-                MessageBox.Show("还没有任何延迟启动项，请先添加。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                AppDialog.Info("提示", "还没有任何延迟启动项，请先添加。");
+                OnPropertyChanged(nameof(DelayedSelfStarterOn));
                 return;
             }
             var next = !DelayedSelfStarterOn;
@@ -669,7 +677,8 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
+            OnPropertyChanged(nameof(DelayedSelfStarterOn));
             Status = ex.Message;
         }
     }
@@ -688,7 +697,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "操作失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("操作失败", ex.Message);
             Status = ex.Message;
         }
     }
@@ -824,8 +833,15 @@ public class MainWindowViewModel : INotifyPropertyChanged
     public bool QueueRunning
     {
         get => _queueRunning;
-        private set { _queueRunning = value; OnPropertyChanged(); }
+        private set
+        {
+            _queueRunning = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanStartSelectedQueue));
+        }
     }
+
+    public bool CanStartSelectedQueue => SelectedQueue is not null && !QueueRunning;
 
     private string _queueRunSummary = "";
     public string QueueRunSummary
@@ -895,7 +911,7 @@ public class MainWindowViewModel : INotifyPropertyChanged
         var enabled = q.Items.Where(i => i.Enabled).OrderBy(i => i.Order).ToList();
         if (enabled.Count == 0)
         {
-            MessageBox.Show("该队列没有启用的应用。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+            AppDialog.Info("提示", "该队列没有启用的应用。");
             return;
         }
 
@@ -974,12 +990,10 @@ public class MainWindowViewModel : INotifyPropertyChanged
         {
             var name = p.Step.Name;
             var cmd = queue.Items.FirstOrDefault(i => i.Name == name)?.Command ?? "";
-            MessageBox.Show(
-                $"队列「{queue.Name}」中的第 {p.Step.Index + 1}/{p.Step.Total} 项启动失败：\n\n" +
-                $"应用：{name}\n命令：{cmd}\n\n" +
-                $"原因：{p.ErrorDetail ?? "未知错误"}\n\n" +
-                "详细报错也会显示在下方「执行过程」的错误栏中。",
-                "队列启动失败", MessageBoxButton.OK, MessageBoxImage.Error);
+            AppDialog.Error(
+                "队列启动失败",
+                $"队列「{queue.Name}」中的第 {p.Step.Index + 1}/{p.Step.Total} 项（{name}）启动失败。",
+                detail: $"命令：{cmd}\n原因：{p.ErrorDetail ?? "未知错误"}\n\n详细报错也会显示在下方「执行过程」的错误栏中。");
         }
 
         if (p.State == QueueManager.QueueRunState.Finished ||
@@ -1047,11 +1061,11 @@ public class QueueStepVm : INotifyPropertyChanged
 
     public string StateBrush => State switch
     {
-        QueueStepState.Waiting => "#FFB65C",
-        QueueStepState.Launching => "#4D6BFE",
-        QueueStepState.Launched => "#22A06B",
-        QueueStepState.Failed => "#F53F3F",
-        _ => "#8F959E",
+        QueueStepState.Waiting => "#9D5D00",
+        QueueStepState.Launching => "#0067C0",
+        QueueStepState.Launched => "#0F7B0F",
+        QueueStepState.Failed => "#C42B1C",
+        _ => "#767676",
     };
 
     public string DelayText => DelaySeconds <= 0 ? "立即" : $"+{DelaySeconds}s";

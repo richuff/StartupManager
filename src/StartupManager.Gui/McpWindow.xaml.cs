@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
-using System.Windows.Input;
+using StartupManager.Gui.Dialogs;
+using StartupManager.Gui.Helpers;
 
 namespace StartupManager.Gui;
 
@@ -20,7 +21,10 @@ public partial class McpWindow : Window
     public McpWindow()
     {
         InitializeComponent();
+        WindowBackdropHelper.Attach(this, useMica: false);
         LoadInfo();
+
+        Loaded += (_, _) => FluentMotionHelper.AnimateDialogEntrance(DialogRoot);
     }
 
     private static string ExeDir => AppContext.BaseDirectory;
@@ -72,11 +76,6 @@ public partial class McpWindow : Window
         };
     }
 
-    private void OnDrag(object sender, MouseButtonEventArgs e)
-    {
-        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
-    }
-
     private void OnClose(object sender, RoutedEventArgs e) => Close();
 
     private void OnCopyConfig(object sender, RoutedEventArgs e)
@@ -88,7 +87,7 @@ public partial class McpWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "复制失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("复制失败", ex.Message, owner: this);
         }
     }
 
@@ -96,7 +95,7 @@ public partial class McpWindow : Window
 
     private void OnOpenDataDir(object sender, RoutedEventArgs e) => OpenDir(DataDir);
 
-    private static void OpenDir(string dir)
+    private void OpenDir(string dir)
     {
         try
         {
@@ -105,7 +104,7 @@ public partial class McpWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "无法打开目录", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("无法打开目录", ex.Message, owner: this);
         }
     }
 }

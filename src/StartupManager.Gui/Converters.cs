@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Windows;
 using System.Windows.Data;
 using System.Windows.Media;
 
@@ -14,18 +15,45 @@ public class BoolTextConverter : IValueConverter
         => throw new NotSupportedException();
 }
 
-/// <summary>Enabled -> green / red brush for the status badge.</summary>
+/// <summary>Enabled -> Fluent semantic foreground brush for status badge.</summary>
 public class BoolBrushConverter : IValueConverter
 {
-    private static readonly SolidColorBrush Green = new(Color.FromRgb(0x34, 0xA8, 0x53));
-    private static readonly SolidColorBrush Red = new(Color.FromRgb(0xEA, 0x43, 0x35));
+    private static readonly SolidColorBrush EnabledBrush = Freeze(Color.FromRgb(0x0F, 0x7B, 0x0F));
+    private static readonly SolidColorBrush DisabledBrush = Freeze(Color.FromRgb(0x5D, 0x5D, 0x5D));
+
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-        => value is bool b && b ? Green : Red;
+    {
+        var enabled = value is bool b && b;
+        var key = enabled ? "SuccessFillBrush" : "TextSecondaryBrush";
+        return Application.Current?.TryFindResource(key) as Brush ?? (enabled ? EnabledBrush : DisabledBrush);
+    }
+
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException();
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
 }
 
-/// <summary>Negates a bool (used to disable a button while a queue is running).</summary>
+/// <summary>Enabled -> Fluent semantic soft pill background brush for status badge.</summary>
+public class BoolBgBrushConverter : IValueConverter
+{
+    private static readonly SolidColorBrush EnabledBg = Freeze(Color.FromRgb(0xDF, 0xF6, 0xDD));
+    private static readonly SolidColorBrush DisabledBg = Freeze(Color.FromRgb(0xF0, 0xF0, 0xF0));
+
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        var enabled = value is bool b && b;
+        var key = enabled ? "SuccessBgBrush" : "ControlFillTertiaryBrush";
+        return Application.Current?.TryFindResource(key) as Brush ?? (enabled ? EnabledBg : DisabledBg);
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+
+    private static SolidColorBrush Freeze(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+}
+
+/// <summary>Negates a bool (used to disable a button while a queue or refresh is running).</summary>
 public class InverseBoolConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
@@ -34,22 +62,49 @@ public class InverseBoolConverter : IValueConverter
         => value is not bool b || !b;
 }
 
-/// <summary>bool -> Visible / Collapsed (used for the queue error banner and the ⚠ marker).</summary>
+/// <summary>bool -> Visible / Collapsed.</summary>
 public class BoolToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
-        => value is bool b && b ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        => value is bool b && b ? Visibility.Visible : Visibility.Collapsed;
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }
 
-/// <summary>Non-empty string -> Visible / Collapsed (shows the error panel only when there is text).</summary>
+/// <summary>bool -> Collapsed / Visible.</summary>
+public class InverseBoolToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is bool b && b ? Visibility.Collapsed : Visibility.Visible;
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>Non-empty string -> Visible / Collapsed.</summary>
 public class NonEmptyToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
         => string.IsNullOrWhiteSpace(value as string)
-            ? System.Windows.Visibility.Collapsed
-            : System.Windows.Visibility.Visible;
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>Non-null object -> true, null -> false (for disabling buttons when no item is selected).</summary>
+public class NullToBoolConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is not null;
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => throw new NotSupportedException();
+}
+
+/// <summary>Non-null object -> Visible, null -> Collapsed.</summary>
+public class NullToVisibilityConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is not null ? Visibility.Visible : Visibility.Collapsed;
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
         => throw new NotSupportedException();
 }

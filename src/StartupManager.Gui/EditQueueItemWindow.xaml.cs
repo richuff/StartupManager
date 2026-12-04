@@ -1,13 +1,13 @@
 using System.Windows;
-using System.Windows.Input;
 using Microsoft.Win32;
 using StartupManager.Core.Models;
+using StartupManager.Gui.Dialogs;
+using StartupManager.Gui.Helpers;
 
 namespace StartupManager.Gui;
 
 /// <summary>
-/// Add or edit an execution-queue item: name, command, delay and enabled state.
-/// Electron-style borderless window matching the rest of the app.
+/// Fluent 2 modal dialog to add or edit an execution-queue item: name, command, delay and enabled state.
 /// </summary>
 public partial class EditQueueItemWindow : Window
 {
@@ -19,30 +19,31 @@ public partial class EditQueueItemWindow : Window
     /// <summary>True when the dialog was opened to add a new item.</summary>
     public bool IsNew { get; }
 
-    /// <summary>Create the dialog pre-filled from an existing item.</summary>
     public EditQueueItemWindow(QueueItem item) : this(item.Name, item.Command, isNew: false)
     {
         DelayBox.Text = item.DelaySeconds.ToString();
         EnabledBox.IsChecked = item.Enabled;
     }
 
-    /// <summary>Create the dialog for a new item (delay defaults to 0, enabled by default).</summary>
     public EditQueueItemWindow(string? name = null, string? command = null, bool isNew = true,
         int delaySeconds = 0)
     {
         InitializeComponent();
+        WindowBackdropHelper.Attach(this, useMica: false);
 
         IsNew = isNew;
-        TitleText.Text = isNew ? "添加应用" : "修改队列项";
+        Title = isNew ? "添加应用" : "修改队列项";
+        TitleText.Text = Title;
         NameBox.Text = name ?? "";
         CommandBox.Text = command ?? "";
         DelayBox.Text = delaySeconds.ToString();
         EnabledBox.IsChecked = true;
-    }
 
-    private void OnDrag(object sender, MouseButtonEventArgs e)
-    {
-        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+        Loaded += (_, _) =>
+        {
+            FluentMotionHelper.AnimateDialogEntrance(DialogRoot);
+            NameBox.Focus();
+        };
     }
 
     private void OnBrowse(object sender, RoutedEventArgs e)
@@ -54,7 +55,6 @@ public partial class EditQueueItemWindow : Window
         };
         if (dlg.ShowDialog(this) != true) return;
 
-        // Quoting keeps paths with spaces working when the command line is split.
         CommandBox.Text = $"\"{dlg.FileName}\"";
 
         if (string.IsNullOrWhiteSpace(NameBox.Text))
@@ -68,15 +68,13 @@ public partial class EditQueueItemWindow : Window
 
         if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(command))
         {
-            MessageBox.Show("名称和命令都不能为空。", "输入有误",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("输入有误", "名称和命令都不能为空。", owner: this);
             return;
         }
 
         if (!int.TryParse(DelayBox.Text.Trim(), out var delay) || delay < 0)
         {
-            MessageBox.Show("延迟秒数必须是一个非负整数。", "输入有误",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("输入有误", "延迟秒数必须是一个非负整数。", owner: this);
             return;
         }
 

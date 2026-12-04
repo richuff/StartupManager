@@ -4,12 +4,14 @@ using System.Windows;
 using System.Windows.Input;
 using Microsoft.Win32;
 using StartupManager.Core.Models;
+using StartupManager.Gui.Dialogs;
+using StartupManager.Gui.Helpers;
 
 namespace StartupManager.Gui;
 
 /// <summary>
-/// Add or edit a recorded MCP server: name, description, command and the paste-ready
-/// JSON config. Electron-style borderless dialog matching the queue-item dialog.
+/// Fluent 2 modal dialog to add or edit a recorded MCP server: name, description,
+/// command and paste-ready JSON config.
 /// </summary>
 public partial class EditMcpServerWindow : Window
 {
@@ -21,11 +23,9 @@ public partial class EditMcpServerWindow : Window
     /// <summary>True when the dialog was opened to add a new record.</summary>
     public bool IsNew { get; }
 
-    /// <summary>Create the dialog pre-filled from an existing record.</summary>
     public EditMcpServerWindow(McpServerEntry entry) : this(
         entry.Name, entry.Description, entry.Command, entry.ConfigJson, isNew: false) { }
 
-    /// <summary>Create the dialog for a new record.</summary>
     public EditMcpServerWindow(
         string? name = null,
         string? description = null,
@@ -34,18 +34,30 @@ public partial class EditMcpServerWindow : Window
         bool isNew = true)
     {
         InitializeComponent();
+        WindowBackdropHelper.Attach(this, useMica: false);
 
         IsNew = isNew;
-        TitleText.Text = isNew ? "新建 MCP 服务记录" : "编辑 MCP 服务记录";
+        Title = isNew ? "新建 MCP 服务记录" : "编辑 MCP 服务记录";
+        TitleText.Text = Title;
         NameBox.Text = name ?? "";
         DescBox.Text = description ?? "";
         CommandBox.Text = command ?? "";
         ConfigBox.Text = configJson ?? "";
+
+        Loaded += (_, _) =>
+        {
+            FluentMotionHelper.AnimateDialogEntrance(DialogRoot);
+            NameBox.Focus();
+        };
     }
 
-    private void OnDrag(object sender, MouseButtonEventArgs e)
+    private void Window_OnPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+        if (e.Key == Key.F && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift))
+        {
+            OnFormatConfig(this, e);
+            e.Handled = true;
+        }
     }
 
     private void OnBrowse(object sender, RoutedEventArgs e)
@@ -63,7 +75,6 @@ public partial class EditMcpServerWindow : Window
         GenerateConfig();
     }
 
-    /// <summary>Build the standard stdio snippet from the current name + command.</summary>
     private void GenerateConfig()
     {
         var cmd = CommandBox.Text.Trim();
@@ -83,7 +94,6 @@ public partial class EditMcpServerWindow : Window
 
     private void OnGenerateConfig(object sender, RoutedEventArgs e) => GenerateConfig();
 
-    /// <summary>Re-indent the JSON box: 2-space indent, no escaped non-ASCII.</summary>
     private void OnFormatConfig(object sender, RoutedEventArgs e)
     {
         var text = ConfigBox.Text;
@@ -96,8 +106,7 @@ public partial class EditMcpServerWindow : Window
         if (!TryFormatJson(text, out var formatted, out var error))
         {
             HintText.Text = "格式化失败：" + error;
-            MessageBox.Show("这段文本不是合法的 JSON：\n\n" + error, "格式化失败",
-                MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("格式化失败", "这段文本不是合法的 JSON。", detail: error, owner: this);
             return;
         }
 
@@ -151,7 +160,7 @@ public partial class EditMcpServerWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, "复制失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("复制失败", ex.Message, owner: this);
         }
     }
 
@@ -160,7 +169,7 @@ public partial class EditMcpServerWindow : Window
         var name = NameBox.Text.Trim();
         if (string.IsNullOrEmpty(name))
         {
-            MessageBox.Show("名称不能为空。", "输入有误", MessageBoxButton.OK, MessageBoxImage.Warning);
+            AppDialog.Warning("输入有误", "名称不能为空。", owner: this);
             return;
         }
 
@@ -169,12 +178,9 @@ public partial class EditMcpServerWindow : Window
         Command = CommandBox.Text.Trim();
         ConfigJson = ConfigBox.Text;
 
-        // No hand-written JSON but a command was given: derive a usable snippet.
         if (string.IsNullOrWhiteSpace(ConfigJson) && Command.Length > 0)
             ConfigJson = new McpServerEntry { Name = name, Command = Command }.BuildConfigFromCommand();
 
-        // Normalize valid JSON so the stored snippet is always 2-space indented,
-        // whatever was pasted. Invalid JSON is kept verbatim rather than rejected.
         if (!string.IsNullOrWhiteSpace(ConfigJson) &&
             TryFormatJson(ConfigJson, out var normalized, out _))
             ConfigJson = normalized;

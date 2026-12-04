@@ -1,224 +1,158 @@
 <Window x:Class="StartupManager.Gui.EditMcpServerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="MCP 服务记录" Width="620" SizeToContent="Height" WindowStartupLocation="CenterOwner"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ResizeMode="NoResize" FontFamily="Microsoft YaHei" FontSize="13">
-    <Window.Resources>
-        <Style x:Key="MiniBtn" TargetType="Button">
-            <Setter Property="Padding" Value="10,4"/>
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Background" Value="White"/>
-            <Setter Property="BorderBrush" Value="#E5E6EB"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Foreground" Value="#4D6BFE"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                              Margin="{TemplateBinding Padding}"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter Property="Background" Value="#F2F3F5"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-    </Window.Resources>
-    <Border Background="White" CornerRadius="10" BorderBrush="#E5E6EB" BorderThickness="1">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.30" Color="#1F2329"/>
-        </Border.Effect>
+        xmlns:helpers="clr-namespace:StartupManager.Gui.Helpers"
+        Title="MCP 服务记录"
+        Width="620"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource DialogSurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        PreviewKeyDown="Window_OnPreviewKeyDown">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="36"
+                      ResizeBorderThickness="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="0,0,0,1"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Border x:Name="DialogRoot"
+            Background="{DynamicResource DialogSurfaceBrush}"
+            BorderBrush="{DynamicResource StrokeDefaultBrush}"
+            BorderThickness="1"
+            KeyboardNavigation.TabNavigation="Cycle">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="48"/>
+                <RowDefinition Height="36"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <!-- title bar -->
-            <Border Grid.Row="0" Background="#F7F8FA" CornerRadius="10,10,0,0"
-                    BorderBrush="#E5E6EB" BorderThickness="0,0,0,1"
-                    MouseLeftButtonDown="OnDrag">
-                <Grid>
-                    <TextBlock x:Name="TitleText" Text="新建 MCP 服务记录" FontWeight="SemiBold" Foreground="#1F2329"
-                               VerticalAlignment="Center" Margin="16,0"/>
-                    <Button Content="✕" Width="32" Height="32" HorizontalAlignment="Right"
-                            Background="Transparent" BorderThickness="0" Foreground="#8F959E"
-                            FontSize="14" Cursor="Hand" Click="OnCancel">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Background" Value="Transparent"/>
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" CornerRadius="6">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#FFECEC"/>
-                                                    <Setter Property="Foreground" Value="#F53F3F"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                </Grid>
-            </Border>
+            <!-- Win11 Dialog Title Bar -->
+            <Grid Grid.Row="0" Background="{DynamicResource LayerFillSecondaryBrush}">
+                <Border BorderBrush="{DynamicResource StrokeDividerBrush}" BorderThickness="0,0,0,1"/>
+                <TextBlock x:Name="TitleText"
+                           Text="新建 MCP 服务记录"
+                           FontSize="{DynamicResource FontSizeTitleBar}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="16,0,48,0"/>
+                <Button Style="{StaticResource TitleBarCloseButtonStyle}"
+                        Height="36"
+                        HorizontalAlignment="Right"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        ToolTip="关闭"
+                        AutomationProperties.Name="关闭"
+                        Click="OnCancel">
+                    <Path Width="10" Height="10" Stretch="None"
+                          Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1"/>
+                </Button>
+            </Grid>
 
-            <!-- body -->
-            <StackPanel Grid.Row="1" Margin="20,16,20,16">
-                <Label Content="名称：" Target="{Binding ElementName=NameBox}" Padding="0,0,0,4" Foreground="#1F2329"/>
-                <TextBox x:Name="NameBox" Padding="10,7" BorderBrush="#E5E6EB" BorderThickness="1"
-                         Background="White" Foreground="#1F2329"/>
+            <!-- Body -->
+            <StackPanel Grid.Row="1" Margin="24,18,24,18">
+                <Label Content="名称" Target="{Binding ElementName=NameBox}"/>
+                <TextBox x:Name="NameBox"
+                         helpers:TextBoxAssist.Placeholder="例如：startup-manager"
+                         Margin="0,0,0,12"/>
 
-                <Label Content="描述（这个服务是做什么的、怎么用）：" Target="{Binding ElementName=DescBox}"
-                       Padding="0,10,0,4" Foreground="#1F2329"/>
-                <TextBox x:Name="DescBox" Height="60" Padding="10,7" BorderBrush="#E5E6EB" BorderThickness="1"
-                         Background="White" Foreground="#1F2329" TextWrapping="Wrap" AcceptsReturn="True"
-                         VerticalScrollBarVisibility="Auto"/>
+                <Label Content="描述（这个服务是做什么的、怎么用）" Target="{Binding ElementName=DescBox}"/>
+                <TextBox x:Name="DescBox"
+                         Height="64"
+                         TextWrapping="Wrap"
+                         AcceptsReturn="True"
+                         VerticalContentAlignment="Top"
+                         VerticalScrollBarVisibility="Auto"
+                         helpers:TextBoxAssist.Placeholder="可选：简要说明服务用途与注意事项"
+                         Margin="0,0,0,12"/>
 
-                <Label Content="命令 / 路径（可选，填了会自动生成配置）：" Target="{Binding ElementName=CommandBox}"
-                       Padding="0,10,0,4" Foreground="#1F2329"/>
-                <Grid>
+                <Label Content="命令 / 路径（可选，填写后可自动生成配置）" Target="{Binding ElementName=CommandBox}"/>
+                <Grid Margin="0,0,0,12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="CommandBox" Grid.Column="0" Padding="10,7" BorderBrush="#E5E6EB"
-                             BorderThickness="1" Background="White" Foreground="#1F2329"/>
-                    <Button Content="浏览…" Grid.Column="1" Width="78" Margin="8,0,0,0" Padding="10,7"
-                            Background="White" BorderBrush="#E5E6EB" BorderThickness="1" Foreground="#1F2329"
-                            Cursor="Hand" Click="OnBrowse">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                  Margin="{TemplateBinding Padding}"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#F2F3F5"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
+                    <TextBox x:Name="CommandBox"
+                             Grid.Column="0"
+                             helpers:TextBoxAssist.Placeholder="选择或输入服务端可执行文件路径"/>
+                    <Button Content="浏览…"
+                            Grid.Column="1"
+                            MinWidth="80"
+                            Margin="8,0,0,0"
+                            Click="OnBrowse"/>
                 </Grid>
 
-                <Grid Margin="0,10,0,4">
+                <Grid Margin="0,0,0,6">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <Label Content="JSON 配置（可直接粘贴到客户端）：" Grid.Column="0" Padding="0"
-                           Foreground="#1F2329" VerticalAlignment="Center"/>
+                    <Label Content="JSON 配置（可直接粘贴到客户端）"
+                           Grid.Column="0"
+                           Padding="0"
+                           VerticalAlignment="Center"/>
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
-                        <Button Content="格式化" Style="{StaticResource MiniBtn}"
-                                ToolTip="按 2 空格缩进重新排版（Ctrl+Shift+F）" Click="OnFormatConfig"/>
-                        <Button Content="由命令生成" Style="{StaticResource MiniBtn}" Margin="6,0,0,0"
+                        <Button Content="格式化"
+                                MinHeight="26" Padding="10,2" FontSize="12"
+                                ToolTip="按 2 空格缩进重新排版（Ctrl+Shift+F）"
+                                Click="OnFormatConfig"/>
+                        <Button Content="由命令生成"
+                                MinHeight="26" Padding="10,2" FontSize="12"
+                                Margin="6,0,0,0"
                                 Click="OnGenerateConfig"/>
+                        <Button Content="复制配置"
+                                MinHeight="26" Padding="10,2" FontSize="12"
+                                Margin="6,0,0,0"
+                                Click="OnCopyConfig"/>
                     </StackPanel>
                 </Grid>
-                <TextBox x:Name="ConfigBox" Height="160" Padding="10,7" BorderBrush="#E5E6EB" BorderThickness="1"
-                         Background="White" Foreground="#1F2329" FontFamily="Consolas" FontSize="12"
-                         AcceptsReturn="True" TextWrapping="Wrap"
-                         VerticalScrollBarVisibility="Hidden" HorizontalScrollBarVisibility="Disabled"/>
 
-                <StackPanel Orientation="Horizontal" Margin="0,14,0,18">
-                    <Button Content="复制配置" Width="96" Padding="10,6" Cursor="Hand"
-                            Background="White" BorderBrush="#E5E6EB" BorderThickness="1" Foreground="#1F2329"
-                            Click="OnCopyConfig">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                  Margin="{TemplateBinding Padding}"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#F2F3F5"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                    <TextBlock x:Name="HintText" Foreground="#8F959E" FontSize="11" VerticalAlignment="Center"
-                               Margin="10,0,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
+                <TextBox x:Name="ConfigBox"
+                         Height="168"
+                         FontFamily="{DynamicResource FontFamilyMono}"
+                         FontSize="12.5"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         VerticalContentAlignment="Top"
+                         VerticalScrollBarVisibility="Auto"
+                         HorizontalScrollBarVisibility="Disabled"
+                         helpers:TextBoxAssist.Placeholder="粘贴或自动生成标准 MCP JSON 配置"/>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="保存" Width="88" Margin="0,0,10,0" Padding="10,8" IsDefault="True"
-                            Background="#4D6BFE" BorderThickness="0" Foreground="White" Cursor="Hand" Click="OnOk">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" CornerRadius="8">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                  Margin="{TemplateBinding Padding}"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#3A57E0"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                    <Button Content="取消" Width="88" Padding="10,8" IsCancel="True"
-                            Background="White" BorderBrush="#E5E6EB" BorderThickness="1" Foreground="#1F2329"
-                            Cursor="Hand" Click="OnCancel">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                                                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                  Margin="{TemplateBinding Padding}"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#F2F3F5"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                </StackPanel>
+                <TextBlock x:Name="HintText"
+                           Style="{StaticResource CaptionTextStyle}"
+                           Margin="0,8,0,0"
+                           MinHeight="16"
+                           TextWrapping="Wrap"/>
             </StackPanel>
+
+            <!-- Win11 ContentDialog Footer: Cancel on LEFT, Primary on RIGHT -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource DialogFooterBrush}"
+                    BorderBrush="{DynamicResource StrokeDividerBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="24,14">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="取消"
+                            MinWidth="96"
+                            Margin="0,0,8,0"
+                            IsCancel="True"
+                            Click="OnCancel"/>
+                    <Button Content="保存"
+                            MinWidth="96"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            IsDefault="True"
+                            Click="OnOk"/>
+                </StackPanel>
+            </Border>
         </Grid>
     </Border>
 </Window>

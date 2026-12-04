@@ -1,85 +1,119 @@
 <Window x:Class="StartupManager.Gui.AboutWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="关于" Height="300" Width="440" WindowStartupLocation="CenterOwner"
-        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ResizeMode="NoResize" FontFamily="Segoe UI" FontSize="13">
-    <Border Background="White" CornerRadius="10" BorderBrush="#E5E6EB" BorderThickness="1">
-        <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="0" Opacity="0.30" Color="#1F2329"/>
-        </Border.Effect>
+        Title="关于"
+        Width="440"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Background="{DynamicResource DialogSurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="36"
+                      ResizeBorderThickness="0"
+                      CornerRadius="0"
+                      GlassFrameThickness="0,0,0,1"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Border x:Name="DialogRoot"
+            Background="{DynamicResource DialogSurfaceBrush}"
+            BorderBrush="{DynamicResource StrokeDefaultBrush}"
+            BorderThickness="1"
+            KeyboardNavigation.TabNavigation="Cycle">
         <Grid>
             <Grid.RowDefinitions>
-                <RowDefinition Height="48"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition Height="36"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Background="#F7F8FA" CornerRadius="10,10,0,0"
-                    BorderBrush="#E5E6EB" BorderThickness="0,0,0,1"
-                    MouseLeftButtonDown="OnDrag">
-                <Grid>
-                    <TextBlock Text="关于" FontWeight="SemiBold" Foreground="#1F2329"
-                               VerticalAlignment="Center" Margin="16,0"/>
-                    <Button Content="✕" Width="32" Height="32" HorizontalAlignment="Right"
-                            Background="Transparent" BorderThickness="0" Foreground="#8F959E"
-                            FontSize="14" Cursor="Hand" Click="OnClose">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Template">
-                                    <Setter.Value>
-                                        <ControlTemplate TargetType="Button">
-                                            <Border Background="{TemplateBinding Background}" CornerRadius="6">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter Property="Background" Value="#FFECEC"/>
-                                                    <Setter Property="Foreground" Value="#F53F3F"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </Setter.Value>
-                                </Setter>
-                            </Style>
-                        </Button.Style>
-                    </Button>
-                </Grid>
-            </Border>
-
-            <StackPanel Grid.Row="1" Margin="24,20">
-                <TextBlock Text="启动项管理器 · StartupManager" FontSize="18" FontWeight="SemiBold" Foreground="#1F2329"/>
-                <TextBlock Margin="0,6,0,0" Foreground="#8F959E">
-                    <Run Text="Windows 启动项管理工具（增删 / 延迟 / 统计） · v"/>
-                    <Run x:Name="VersionText" Text="1.1.0"/>
-                </TextBlock>
-                <Rectangle Height="1" Fill="#E5E6EB" Margin="0,16"/>
-                <TextBlock TextWrapping="Wrap" Foreground="#4E5969" LineHeight="20">
-                    支持管理注册表 Run/RunOnce、启动文件夹与延迟启动。
-                    修改 HKLM 或公共启动文件夹需要管理员权限。
-                </TextBlock>
-                <Button Content="确定" Width="88" Margin="0,18,0,0" HorizontalAlignment="Right" Padding="10,8"
-                        Background="#4D6BFE" BorderThickness="0" Foreground="White" FontWeight="Medium"
-                        Cursor="Hand" IsDefault="True" Click="OnClose">
-                    <Button.Style>
-                        <Style TargetType="Button">
-                            <Setter Property="Template">
-                                <Setter.Value>
-                                    <ControlTemplate TargetType="Button">
-                                        <Border Background="{TemplateBinding Background}" CornerRadius="8">
-                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
-                                        </Border>
-                                        <ControlTemplate.Triggers>
-                                            <Trigger Property="IsMouseOver" Value="True">
-                                                <Setter Property="Background" Value="#3A57E0"/>
-                                            </Trigger>
-                                        </ControlTemplate.Triggers>
-                                    </ControlTemplate>
-                                </Setter.Value>
-                            </Setter>
-                        </Style>
-                    </Button.Style>
+            <!-- Win11 Dialog Title Bar -->
+            <Grid Grid.Row="0" Background="{DynamicResource LayerFillSecondaryBrush}">
+                <Border BorderBrush="{DynamicResource StrokeDividerBrush}" BorderThickness="0,0,0,1"/>
+                <TextBlock Text="关于"
+                           FontSize="{DynamicResource FontSizeTitleBar}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="16,0,48,0"/>
+                <Button Style="{StaticResource TitleBarCloseButtonStyle}"
+                        Height="36"
+                        HorizontalAlignment="Right"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        ToolTip="关闭"
+                        AutomationProperties.Name="关闭"
+                        Click="OnClose">
+                    <Path Width="10" Height="10" Stretch="None"
+                          Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1"/>
                 </Button>
+            </Grid>
+
+            <!-- Body -->
+            <StackPanel Grid.Row="1" Margin="24,20,24,20">
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Image x:Name="LogoImage"
+                           Grid.Column="0"
+                           Width="44" Height="44"
+                           Margin="0,0,14,0"
+                           Stretch="Uniform"
+                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="启动项管理器 · StartupManager"
+                                   FontFamily="{DynamicResource FontFamilyDisplay}"
+                                   FontSize="17"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
+                            <Border Padding="7,2" CornerRadius="4"
+                                    Background="{DynamicResource InfoBgBrush}"
+                                    BorderBrush="{DynamicResource InfoBorderBrush}"
+                                    BorderThickness="1">
+                                <TextBlock Foreground="{DynamicResource InfoFillBrush}" FontSize="12">
+                                    <Run Text="v"/><Run x:Name="VersionText" Text="1.2.0"/>
+                                </TextBlock>
+                            </Border>
+                            <TextBlock Text="Windows 启动项与执行队列工具"
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       VerticalAlignment="Center"
+                                       Margin="8,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Grid>
+
+                <Border Style="{StaticResource SubCardBorderStyle}" Padding="14,12">
+                    <TextBlock TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextSecondaryBrush}"
+                               LineHeight="20">
+                        支持管理注册表 Run/RunOnce、启动文件夹、计划任务、Windows 服务、延迟启动、一键执行队列与内置 MCP 服务。修改 HKLM 或公共启动文件夹时自动按需请求管理员权限。
+                    </TextBlock>
+                </Border>
             </StackPanel>
+
+            <!-- Footer -->
+            <Border Grid.Row="2"
+                    Background="{DynamicResource DialogFooterBrush}"
+                    BorderBrush="{DynamicResource StrokeDividerBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="24,14">
+                <Button Content="确定"
+                        MinWidth="96"
+                        HorizontalAlignment="Right"
+                        Style="{StaticResource PrimaryButtonStyle}"
+                        IsDefault="True"
+                        IsCancel="True"
+                        Click="OnClose"/>
+            </Border>
         </Grid>
     </Border>
 </Window>

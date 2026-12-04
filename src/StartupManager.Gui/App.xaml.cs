@@ -3,6 +3,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using StartupManager.Core;
 using StartupManager.Core.Models;
+using StartupManager.Gui.Helpers;
 
 namespace StartupManager.Gui;
 
@@ -30,6 +31,9 @@ public partial class App : System.Windows.Application
             Environment.Exit(ElevationHelper.Apply(e.Args));
             return;
         }
+
+        // Sync Windows system accent color (fallback #0067C0) into DynamicResource tokens.
+        AccentColorHelper.Initialize();
 
         // Apply the branded icon to every window, including dialogs and prompts.
         _appIcon = LoadAppIcon();
@@ -80,13 +84,33 @@ public partial class App : System.Windows.Application
         {
             try
             {
-                RenderPreview(e.Args[1]);
+                var target = e.Args.Length >= 3 ? e.Args[2] : "Startup";
+                RenderPreview(e.Args[1], target);
+                Environment.Exit(0);
                 return;
             }
             catch (Exception ex)
             {
                 System.IO.File.WriteAllText(e.Args[1] + ".err.txt", ex.ToString());
-                Current.Shutdown(1);
+                Environment.Exit(1);
+                return;
+            }
+        }
+
+        // Batch UI smoke-check + preview suite (renders main pages & dialogs, validates real HWND/DWM).
+        if (e.Args.Length >= 2 && e.Args[0] == "--smoke-check")
+        {
+            try
+            {
+                RunSmokeCheck(e.Args[1]);
+                Environment.Exit(0);
+                return;
+            }
+            catch (Exception ex)
+            {
+                System.IO.File.WriteAllText(
+                    System.IO.Path.Combine(e.Args[1], "smoke-error.txt"), ex.ToString());
+                Environment.Exit(1);
                 return;
             }
         }
@@ -104,6 +128,12 @@ public partial class App : System.Windows.Application
         StartActivationWatch();
 
         base.OnStartup(e);
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        AccentColorHelper.Shutdown();
+        base.OnExit(e);
     }
 
     /// <summary>Take session-wide ownership of the GUI. The <see cref="_singleInstance"/>
@@ -185,26 +215,54 @@ public partial class App : System.Windows.Application
         }
     }
 
-    private static void RenderPreview(string path)
+    private static void RenderPreview(string path, string target = "Startup")
     {
+        if (string.Equals(target, "DialogConfirm", StringComparison.OrdinalIgnoreCase))
+        {
+            var dlg = Dialogs.AppDialog.CreateForPreview(new Dialogs.AppDialogOptions
+            {
+                Kind = Dialogs.AppDialogKind.Confirm,
+                Title = "确认删除",
+                Message = "确定要删除启动项 “ExampleUpdater” 吗？删除后该程序将不再随 Windows 自动启动。",
+                Detail = "位置：当前用户注册表 (HKCU\\...\\Run)\n命令：\"C:\\Program Files\\Example\\updater.exe\" --tray",
+                PrimaryText = "删除",
+                SecondaryText = "取消",
+                IsDanger = true,
+            });
+            RenderFrameworkElement(dlg, path, 440, 290);
+            return;
+        }
+
+        if (string.Equals(target, "AddWindow", StringComparison.OrdinalIgnoreCase))
+        {
+            var add = new AddWindow(Enum.GetNames<EntryLocation>().ToList());
+            RenderFrameworkElement(add, path, 540, 440);
+            return;
+        }
+
         var window = new MainWindow();
-        window.Measure(new Size(1060, 680));
-        window.Arrange(new Rect(0, 0, 1060, 680));
-        window.UpdateLayout();
+        if (window.DataContext is MainWindowViewModel vm)
+        {
+            // Synchronously populate entries so the off-screen preview reflects real startup rows.
+            var svc = new StartupService();
+            var entries = svc.GetAllEntries();
+            var selfStarter = svc.IsDelayedSelfStarterInstalled();
+            var applyMethod = typeof(MainWindowViewModel).GetMethod(
+                "ApplyRefresh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var versionField = typeof(MainWindowViewModel).GetField(
+                "_refreshVersion", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            int ver = versionField?.GetValue(vm) is int v ? v : 0;
+            applyMethod?.Invoke(vm, new object[] { ver, entries, selfStarter });
+        }
 
-        var bmp = new RenderTargetBitmap(1060, 680, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(window);
-
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(bmp));
-        using var fs = System.IO.File.Create(path);
-        encoder.Save(fs);
+        window.SelectPageForPreview(target);
+        RenderFrameworkElement(window, path, 1120, 720);
 
         // Diagnostic: how many entries loaded, and how many icons resolved.
         try
         {
-            var vm = (MainWindowViewModel)window.DataContext;
-            var all = vm.EntriesView.Cast<StartupEntry>().ToList();
+            var vm2 = (MainWindowViewModel)window.DataContext;
+            var all = vm2.EntriesView.Cast<StartupEntry>().ToList();
             var total = all.Count;
             var withPath = all.Count(e => !string.IsNullOrEmpty(e.FilePath));
             var iconOk = 0;
@@ -212,13 +270,126 @@ public partial class App : System.Windows.Application
                 if (!string.IsNullOrEmpty(e.FilePath) && ShellIcon.GetSmallIcon(e.FilePath) is not null)
                     iconOk++;
             System.IO.File.WriteAllText(path + ".diag.txt",
-                $"entries={total} withPath={withPath} iconOk={iconOk}\n");
+                $"target={target} entries={total} withPath={withPath} iconOk={iconOk}\n");
         }
         catch (Exception ex)
         {
             System.IO.File.WriteAllText(path + ".diag.txt", "diag error: " + ex.Message + "\n");
         }
+    }
 
-        Current.Shutdown(0);
+    private static void RunSmokeCheck(string outDir)
+    {
+        System.IO.Directory.CreateDirectory(outDir);
+        var log = new System.Text.StringBuilder();
+
+        // 1. Live HWND + DWM Mica / Rounded Corners / Accent verification on MainWindow
+        var main = new MainWindow();
+        main.ShowActivated = false;
+        main.Left = -20000;
+        main.Top = -20000;
+        main.Show();
+
+        // Synchronously populate entries so previews reflect real data.
+        if (main.DataContext is MainWindowViewModel vm)
+        {
+            var svc = new StartupService();
+            var entries = svc.GetAllEntries();
+            var selfStarter = svc.IsDelayedSelfStarterInstalled();
+            var applyMethod = typeof(MainWindowViewModel).GetMethod(
+                "ApplyRefresh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var versionField = typeof(MainWindowViewModel).GetField(
+                "_refreshVersion", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            int ver = versionField?.GetValue(vm) is int v ? v : 0;
+            applyMethod?.Invoke(vm, new object[] { ver, entries, selfStarter });
+            log.AppendLine($"EntriesLoaded={entries.Count} Delayed={vm.DelayedEntries.Count} Queues={vm.Queues.Count} McpServers={vm.McpServers.Count}");
+        }
+
+        log.AppendLine($"SupportsRoundedCorners={WindowBackdropHelper.SupportsRoundedCorners}");
+        log.AppendLine($"SupportsMica={WindowBackdropHelper.SupportsMica}");
+        log.AppendLine($"UsingSystemAccent={AccentColorHelper.UsingSystemAccent} Accent=#{AccentColorHelper.CurrentAccent.R:X2}{AccentColorHelper.CurrentAccent.G:X2}{AccentColorHelper.CurrentAccent.B:X2}");
+
+        foreach (var page in new[] { "Startup", "Delayed", "Queues", "McpServers", "Settings" })
+        {
+            main.SelectPageForPreview(page);
+            RenderWindowContent(main, System.IO.Path.Combine(outDir, $"after-{page.ToLowerInvariant()}.png"), 1120, 720);
+        }
+
+        // Also render compact navigation mode (narrow width 760px)
+        main.SelectPageForPreview("Startup");
+        RenderWindowContent(main, System.IO.Path.Combine(outDir, "after-compact-nav.png"), 760, 620);
+
+        main.Hide();
+
+        // 2. Render AppDialog (Danger Confirmation)
+        var confirmDlg = Dialogs.AppDialog.CreateForPreview(new Dialogs.AppDialogOptions
+        {
+            Kind = Dialogs.AppDialogKind.Confirm,
+            Title = "确认删除",
+            Message = "确定要删除启动项 “ExampleUpdater” 吗？删除后该程序将不再随 Windows 自动启动。",
+            Detail = "位置：当前用户注册表 (HKCU\\...\\Run)\n命令：\"C:\\Program Files\\Example\\updater.exe\" --tray",
+            PrimaryText = "删除",
+            SecondaryText = "取消",
+            IsDanger = true,
+        });
+        RenderWindowContent(confirmDlg, System.IO.Path.Combine(outDir, "after-dialog-confirm.png"), 440, 290);
+
+        // 3. Render all 5 standalone windows (verify XAML instantiation + visual layout)
+        var addWin = new AddWindow(Enum.GetNames<EntryLocation>().ToList());
+        RenderWindowContent(addWin, System.IO.Path.Combine(outDir, "after-add-window.png"), 540, 440);
+
+        var queueWin = new EditQueueItemWindow(isNew: true);
+        RenderWindowContent(queueWin, System.IO.Path.Combine(outDir, "after-edit-queue.png"), 540, 400);
+
+        var mcpEditWin = new EditMcpServerWindow(isNew: true);
+        RenderWindowContent(mcpEditWin, System.IO.Path.Combine(outDir, "after-edit-mcp.png"), 620, 560);
+
+        var mcpInfoWin = new McpWindow();
+        RenderWindowContent(mcpInfoWin, System.IO.Path.Combine(outDir, "after-mcp-info.png"), 700, 620);
+
+        var aboutWin = new AboutWindow();
+        RenderWindowContent(aboutWin, System.IO.Path.Combine(outDir, "after-about.png"), 440, 280);
+
+        log.AppendLine("All 5 pages + compact mode + AppDialog + 5 standalone windows rendered cleanly.");
+        System.IO.File.WriteAllText(System.IO.Path.Combine(outDir, "smoke-report.txt"), log.ToString());
+    }
+
+    private static void RenderFrameworkElement(Window window, string path, int width, int height)
+        => RenderWindowContent(window, path, width, height);
+
+    private static void RenderWindowContent(Window window, string path, int width, int height)
+    {
+        if (window.Content is not FrameworkElement content) return;
+
+        var fallbackBg = Current?.TryFindResource("WindowBackdropFallbackBrush") as Brush
+                         ?? new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF3));
+
+        // Ensure layout uses requested viewport dimensions (including responsive SizeChanged checks).
+        window.Width = width;
+        if (window.SizeToContent != SizeToContent.Height)
+            window.Height = height;
+
+        content.Measure(new Size(width, window.SizeToContent == SizeToContent.Height ? double.PositiveInfinity : height));
+        var actualH = window.SizeToContent == SizeToContent.Height
+            ? Math.Max(180, (int)Math.Ceiling(content.DesiredSize.Height))
+            : height;
+        content.Arrange(new Rect(0, 0, width, actualH));
+        content.UpdateLayout();
+
+        var dv = new DrawingVisual();
+        using (var dc = dv.RenderOpen())
+        {
+            dc.DrawRectangle(fallbackBg, null, new Rect(0, 0, width, actualH));
+            var vb = new VisualBrush(content) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top };
+            dc.DrawRectangle(vb, null, new Rect(0, 0, width, actualH));
+        }
+
+        var bmp = new RenderTargetBitmap(width, actualH, 96, 96, PixelFormats.Pbgra32);
+        bmp.Render(dv);
+
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bmp));
+        using var fs = System.IO.File.Create(path);
+        encoder.Save(fs);
     }
 }

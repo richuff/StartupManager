@@ -5,16 +5,21 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <ResourceDictionary Source="Themes/Modern.xaml"/>
+                <!-- Fluent 2 Design System (merged strictly in Token -> Controls -> Windows order) -->
+                <ResourceDictionary Source="Themes/Tokens.xaml"/>
+                <ResourceDictionary Source="Themes/Controls.xaml"/>
+                <ResourceDictionary Source="Themes/Windows.xaml"/>
             </ResourceDictionary.MergedDictionaries>
-            <!-- unified font + grayscale rendering so text weight looks consistent everywhere -->
+
+            <!-- Unified Fluent 2 typography and crisp text rendering across all controls -->
             <Style TargetType="Control">
-                <Setter Property="FontFamily" Value="Microsoft YaHei"/>
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBody}"/>
+                <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}"/>
                 <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
                 <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             </Style>
             <Style TargetType="TextBlock">
-                <Setter Property="FontFamily" Value="Microsoft YaHei"/>
+                <Setter Property="FontFamily" Value="{DynamicResource FontFamilyBody}"/>
                 <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale"/>
                 <Setter Property="TextOptions.TextFormattingMode" Value="Display"/>
             </Style>
