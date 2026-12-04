@@ -24,7 +24,7 @@ public partial class AboutWindow : Window
             return plus >= 0 ? informational[..plus] : informational;
         }
         var v = asm.GetName().Version;
-        return v is null ? "1.1.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+        return v is null ? "1.2.0" : $"{v.Major}.{v.Minor}.{v.Build}";
     }
 
     private void OnDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
