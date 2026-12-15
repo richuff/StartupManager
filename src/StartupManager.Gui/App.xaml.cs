@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using StartupManager.Core;
+using StartupManager.Core.Hanami;
 using StartupManager.Core.Models;
 using StartupManager.Gui.Helpers;
 
@@ -115,6 +116,14 @@ public partial class App : System.Windows.Application
             }
         }
 
+        // 资源管理器右键「上传到花见」：无界面执行一次上传后退出。
+        // 必须放在单实例检查之前，否则第二个进程只会把已有窗口叫到前台，上传不会被执行。
+        if (e.Args.Length >= 1 && TryGetUploadTarget(e.Args, out var uploadTarget))
+        {
+            Environment.Exit(UploadFileHeadless(uploadTarget));
+            return;
+        }
+
         // Interactive GUI path: only one alive process per session is allowed.
         // A second launch pings the owner and quits instead of opening another window.
         if (!ClaimSingleInstance())
@@ -134,6 +143,65 @@ public partial class App : System.Windows.Application
     {
         AccentColorHelper.Shutdown();
         base.OnExit(e);
+    }
+
+    /// <summary>
+    /// 判断这次启动是不是「上传到花见」。两种入口都兼容：
+    /// 旧版右键菜单传 <c>--upload-file "&lt;路径&gt;"</c>；
+    /// Win11「共享对象（发送到）」直接以文件路径作为唯一参数。
+    /// </summary>
+    private static bool TryGetUploadTarget(string[] args, out string path)
+    {
+        if (args.Any(a => a.Equals("--upload-file", StringComparison.OrdinalIgnoreCase)))
+        {
+            // 没有找到文件参数时也走无界面分支，由 UploadFileHeadless 给出明确提示。
+            path = args.FirstOrDefault(a =>
+                !a.StartsWith("--", StringComparison.Ordinal) && System.IO.File.Exists(a)) ?? "";
+            return true;
+        }
+
+        if (args.Length == 1 && System.IO.File.Exists(args[0]))
+        {
+            path = args[0];
+            return true;
+        }
+
+        path = "";
+        return false;
+    }
+
+    /// <summary>
+    /// 资源管理器右键「上传到花见」的无界面入口。成功时静默退出，
+    /// 未配置或失败时用消息框提示（WinExe 没有控制台）。
+    /// </summary>
+    private static int UploadFileHeadless(string filePath)
+    {
+        var settings = HanamiSettingsStore.Load();
+        if (!settings.IsConfigured)
+        {
+            MessageBox.Show(
+                "尚未配置花见服务器地址。\n请打开启动项管理器，在「设置 → 花见上传」中填写并保存。",
+                "上传到花见", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return 2;
+        }
+
+        try
+        {
+            using var client = new HanamiClient(settings);
+            client.UploadFileAsync(filePath).GetAwaiter().GetResult();
+
+            // 记住会话，后续上传不必重新登录；缓存失败不影响“已上传”的结果。
+            try { HanamiSettingsStore.Save(settings); }
+            catch { /* 会话缓存失败忽略 */ }
+
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"上传到花见失败：\n{ex.Message}", "上传到花见",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+            return 1;
+        }
     }
 
     /// <summary>Take session-wide ownership of the GUI. The <see cref="_singleInstance"/>

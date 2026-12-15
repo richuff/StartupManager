@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using Microsoft.Win32;
 using StartupManager.Core;
+using StartupManager.Core.Hanami;
 using StartupManager.Core.Models;
 using StartupManager.Core.Security;
 using StartupManager.Gui.Dialogs;
@@ -22,6 +23,12 @@ public partial class MainWindow : Window
     private TrayIcon? _trayIcon;
     private bool _reallyExiting;
     private System.Windows.Interop.HwndSource? _hwndSource;
+
+    // 花见（Hanami）上传：配置、复用的 HTTP 客户端、剪贴板监听。
+    private HanamiSettings _hanamiSettings = new();
+    private HanamiClient? _hanamiClient;
+    private ClipboardSync? _clipboardSync;
+    private string _persistedSession = "";
 
     // Navigation & responsive collapse state
     private string _activePageTag = "Startup";
@@ -71,6 +78,8 @@ public partial class MainWindow : Window
 
         _vm.Refresh();
         SetUpQueueWatcher();
+        LoadHanamiSettings();
+        SetUpClipboardSync();
         SetUpTrayIcon();
     }
 
@@ -307,22 +316,29 @@ public partial class MainWindow : Window
 
     // ---- System Tray & WindowChrome Maximized Bounds ----
 
+    /// <summary>确保窗口句柄存在并挂上消息钩子（托盘回调、剪贴板监听、最大化边界共用）。</summary>
+    private IntPtr EnsureMessageHook()
+    {
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(this).EnsureHandle();
+        if (_hwndSource is null)
+        {
+            _hwndSource = System.Windows.Interop.HwndSource.FromHwnd(hwnd);
+            _hwndSource?.AddHook(WindowMessageHook);
+        }
+        return hwnd;
+    }
+
     /// <summary>Create the system-tray icon (Win32, no WinForms dependency).</summary>
     private void SetUpTrayIcon()
     {
         try
         {
-            var helper = new System.Windows.Interop.WindowInteropHelper(this);
-            var hwnd = helper.EnsureHandle();
-
+            var hwnd = EnsureMessageHook();
             var iconPath = ExtractAppIcon();
 
             _trayIcon = new TrayIcon(hwnd, iconPath);
             _trayIcon.ShowRequested += ShowMainWindow;
             _trayIcon.ExitRequested += ReallyExit;
-
-            _hwndSource = System.Windows.Interop.HwndSource.FromHwnd(hwnd);
-            _hwndSource?.AddHook(TrayWndProc);
 
             if (!_trayIcon.IsAvailable)
             {
@@ -336,11 +352,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private IntPtr TrayWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private IntPtr WindowMessageHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == TrayIcon.TrayCallbackMessage)
         {
             _trayIcon?.HandleCallback(lParam);
+            handled = true;
+        }
+        else if (_clipboardSync is not null && _clipboardSync.HandleMessage(msg))
+        {
             handled = true;
         }
         else if (msg == 0x0024) // WM_GETMINMAXINFO: align maximized bounds to the monitor work area
@@ -508,9 +528,12 @@ public partial class MainWindow : Window
         _queueWatcher?.Dispose();
         _queueWatcher = null;
         _queueReloadTimer?.Stop();
+        _clipboardSync?.Dispose();
+        _clipboardSync = null;
+        DisposeHanamiClient();
         _trayIcon?.Dispose();
         _trayIcon = null;
-        _hwndSource?.RemoveHook(TrayWndProc);
+        _hwndSource?.RemoveHook(WindowMessageHook);
         _hwndSource = null;
         base.OnClosed(e);
     }
@@ -761,6 +784,268 @@ public partial class MainWindow : Window
         }
     }
 
+    // ---- 花见（Hanami）上传 ----
+
+    private void LoadHanamiSettings()
+    {
+        _hanamiSettings = HanamiSettingsStore.Load();
+        _persistedSession = _hanamiSettings.SessionCookie;
+
+        HanamiUrlBox.Text = _hanamiSettings.BaseUrl;
+        HanamiPasswordBox.Password = _hanamiSettings.Password;
+        HanamiDeviceBox.Text = _hanamiSettings.DeviceName;
+        HanamiMinLengthBox.Text = _hanamiSettings.MinClipboardLength.ToString();
+        HanamiClipboardToggle.IsChecked = _hanamiSettings.ClipboardSyncEnabled;
+
+        UpdateExplorerMenuButton();
+        ApplyClipboardSyncSettings();
+        UpdateHanamiStatus(_hanamiSettings.IsConfigured
+            ? $"当前服务器：{_hanamiSettings.BaseUrl}"
+            : "尚未配置服务器地址，右键上传与剪贴板同步不可用。");
+    }
+
+    /// <summary>在窗口消息钩子上注册剪贴板监听（窗口隐藏到托盘时依然有效）。</summary>
+    private void SetUpClipboardSync()
+    {
+        try
+        {
+            _clipboardSync = new ClipboardSync(EnsureMessageHook())
+            {
+                Upload = UploadClipboardToHanamiAsync,
+            };
+            _clipboardSync.StatusChanged += UpdateHanamiStatus;
+            ApplyClipboardSyncSettings();
+        }
+        catch
+        {
+            _clipboardSync = null;
+        }
+    }
+
+    private void ApplyClipboardSyncSettings()
+    {
+        if (_clipboardSync is null) return;
+        _clipboardSync.MinLength = _hanamiSettings.MinClipboardLength;
+        _clipboardSync.Enabled = _hanamiSettings.ClipboardSyncEnabled && _hanamiSettings.IsConfigured;
+    }
+
+    private HanamiClient GetHanamiClient() => _hanamiClient ??= new HanamiClient(_hanamiSettings);
+
+    private void DisposeHanamiClient()
+    {
+        _hanamiClient?.Dispose();
+        _hanamiClient = null;
+    }
+
+    /// <summary>把登录得到的会话写回配置，避免每次上传都重新登录。</summary>
+    private void PersistHanamiSession()
+    {
+        if (_hanamiSettings.SessionCookie == _persistedSession) return;
+        try
+        {
+            HanamiSettingsStore.Save(_hanamiSettings);
+            _persistedSession = _hanamiSettings.SessionCookie;
+        }
+        catch
+        {
+            // 会话缓存失败不影响本次上传结果。
+        }
+    }
+
+    private void UpdateHanamiStatus(string text)
+    {
+        if (SettingsHanamiStatusText is not null)
+            SettingsHanamiStatusText.Text = text;
+    }
+
+    private void UpdateExplorerMenuButton()
+    {
+        if (HanamiMenuButton is null) return;
+        HanamiMenuButton.Content = ExplorerMenuInstaller.IsInstalled ? "移除右键菜单" : "添加右键菜单";
+    }
+
+    private void OnToggleExplorerMenu(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (ExplorerMenuInstaller.IsInstalled)
+            {
+                ExplorerMenuInstaller.Uninstall();
+                UpdateHanamiStatus("已移除资源管理器右键菜单。");
+            }
+            else
+            {
+                ExplorerMenuInstaller.Install();
+                UpdateHanamiStatus("已添加：Windows 11 右键「共享对象」中可见，旧版菜单在「显示更多选项」里。");
+            }
+            UpdateExplorerMenuButton();
+        }
+        catch (Exception ex)
+        {
+            AppDialog.Warning("操作失败", ex.Message, owner: this);
+        }
+    }
+
+    private void OnSaveHanamiSettings(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(HanamiMinLengthBox.Text.Trim(), out var minLength) || minLength < 1 || minLength > 1000)
+        {
+            UpdateHanamiStatus("最短长度需要是 1–1000 之间的整数。");
+            return;
+        }
+
+        // 允许清空地址来停用上传；填了地址就校验格式。
+        if (HanamiUrlBox.Text.Trim().Length > 0 && !TryValidateHanamiUrl(HanamiUrlBox.Text, out var error))
+        {
+            UpdateHanamiStatus(error);
+            return;
+        }
+
+        _hanamiSettings = ReadHanamiInputs(minLength);
+        try
+        {
+            HanamiSettingsStore.Save(_hanamiSettings);
+            _persistedSession = _hanamiSettings.SessionCookie;
+        }
+        catch (Exception ex)
+        {
+            AppDialog.Warning("保存失败", ex.Message, owner: this);
+            return;
+        }
+
+        DisposeHanamiClient();
+        ApplyClipboardSyncSettings();
+        UpdateHanamiStatus(!_hanamiSettings.IsConfigured
+            ? "设置已保存：未填写服务器地址，右键上传与剪贴板同步已停用。"
+            : _hanamiSettings.ClipboardSyncEnabled
+                ? "设置已保存，剪贴板同步已开启。"
+                : "设置已保存。");
+    }
+
+    private async void OnTestHanamiConnection(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(HanamiMinLengthBox.Text.Trim(), out var minLength) || minLength < 1 || minLength > 1000)
+            minLength = _hanamiSettings.MinClipboardLength;
+
+        UpdateHanamiStatus("正在连接花见服务…");
+        try
+        {
+            using var client = new HanamiClient(ReadHanamiInputs(minLength));
+            var result = await client.TestConnectionAsync();
+            UpdateHanamiStatus($"{result}（{client.BaseUrl}）");
+        }
+        catch (Exception ex)
+        {
+            UpdateHanamiStatus(ex.Message);
+        }
+    }
+
+    /// <summary>读取设置页当前输入（不落盘）。</summary>
+    private HanamiSettings ReadHanamiInputs(int minLength) => new()
+    {
+        BaseUrl = HanamiUrlBox.Text.Trim(),
+        Password = HanamiPasswordBox.Password,
+        DeviceName = HanamiDeviceBox.Text.Trim(),
+        ClipboardSyncEnabled = HanamiClipboardToggle.IsChecked == true,
+        MinClipboardLength = minLength,
+        SessionCookie = _hanamiSettings.SessionCookie,
+    };
+
+    private static bool TryValidateHanamiUrl(string raw, out string error)
+    {
+        try
+        {
+            HanamiClient.ResolveBaseUri(raw);
+            error = "";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>剪贴板监听回调：把复制的文本同步到花见。</summary>
+    private async Task UploadClipboardToHanamiAsync(string text)
+    {
+        try
+        {
+            await GetHanamiClient().UploadClipboardAsync(text);
+            PersistHanamiSession();
+            _vm.Status = $"已同步剪贴板内容（{text.Length} 字符）到花见。";
+            UpdateHanamiStatus($"剪贴板已同步：{text.Length} 字符 · {DateTime.Now:HH:mm:ss}");
+        }
+        catch (Exception ex)
+        {
+            _vm.Status = "剪贴板上传失败：" + ex.Message;
+            UpdateHanamiStatus("剪贴板上传失败：" + ex.Message);
+            _trayIcon?.ShowBalloon("花见剪贴板同步失败", ex.Message);
+            throw; // 让 ClipboardSync 允许下次复制同一内容时重试
+        }
+    }
+
+    /// <summary>启动项列表右键「上传到花见」：上传选中项对应的可执行文件。</summary>
+    private async void OnUploadToHanami(object sender, RoutedEventArgs e)
+    {
+        var files = SelectedEntries
+            .Select(x => x.FilePath)
+            .Where(p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+            .Select(p => p!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (files.Count == 0)
+        {
+            _vm.Status = "所选启动项没有可上传的文件。";
+            return;
+        }
+
+        if (!_hanamiSettings.IsConfigured)
+        {
+            AppDialog.Info("上传到花见", "请先在「设置 → 花见上传」中填写服务器地址并保存。", owner: this);
+            return;
+        }
+
+        _vm.IsBusy = true;
+        var uploaded = 0;
+        var errors = new List<string>();
+        try
+        {
+            foreach (var file in files)
+            {
+                _vm.Status = $"正在上传 {Path.GetFileName(file)}…";
+                try
+                {
+                    await GetHanamiClient().UploadFileAsync(file);
+                    uploaded++;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{Path.GetFileName(file)}：{ex.Message}");
+                }
+            }
+            PersistHanamiSession();
+        }
+        finally
+        {
+            _vm.IsBusy = false;
+        }
+
+        if (errors.Count > 0)
+        {
+            _vm.Status = $"上传完成 {uploaded} 个，失败 {errors.Count} 个。";
+            AppDialog.Warning("上传到花见（部分失败）", $"成功 {uploaded} 个，失败 {errors.Count} 个。",
+                detail: string.Join("\n", errors), owner: this);
+            return;
+        }
+
+        _vm.Status = $"已上传 {uploaded} 个文件到花见。";
+        AppDialog.Success("上传到花见",
+            uploaded == 1 ? $"已上传 “{Path.GetFileName(files[0])}”。" : $"已上传 {uploaded} 个文件。",
+            owner: this);
+    }
+
     // ---- Startup Grid Context Menu & Actions ----
 
     private void Grid_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -784,6 +1069,7 @@ public partial class MainWindow : Window
         EnableMenuItem.IsEnabled = !readOnly && entries.Any(x => !x.Enabled);
         DisableMenuItem.IsEnabled = !readOnly && entries.Any(x => x.Enabled);
         RemoveMenuItem.IsEnabled = !readOnly;
+        UploadToHanamiMenuItem.IsEnabled = entries.Any(x => !string.IsNullOrWhiteSpace(x.FilePath));
 
         var first = entries.FirstOrDefault();
         var systemTool = entries.Count == 1 && first is not null &&
@@ -799,6 +1085,7 @@ public partial class MainWindow : Window
         var hasSelection = DelayGrid.SelectedItem is StartupEntry;
         DelayOpenLocMenuItem.IsEnabled = hasSelection;
         DelayRemoveMenuItem.IsEnabled = hasSelection;
+        DelayUploadMenuItem.IsEnabled = DelayGrid.SelectedItem is StartupEntry { FilePath: { Length: > 0 } };
     }
 
     private void OnEnable(object sender, RoutedEventArgs e)

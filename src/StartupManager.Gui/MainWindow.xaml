@@ -465,6 +465,8 @@
                                     <Separator Style="{StaticResource MenuSeparator}"/>
                                     <MenuItem Header="查看签名与启动耗时" Tag="&#xE946;" Style="{StaticResource GlyphMenuItem}" Click="OnInspectEntry"/>
                                     <MenuItem Header="打开文件所在位置" Tag="&#xE838;" Style="{StaticResource GlyphMenuItem}" Click="OnOpenLocation"/>
+                                    <MenuItem x:Name="UploadToHanamiMenuItem" Header="上传到花见" Tag="&#xE898;"
+                                              Style="{StaticResource GlyphMenuItem}" Click="OnUploadToHanami"/>
                                     <MenuItem x:Name="SystemToolMenuItem" Header="打开系统工具" Tag="&#xE713;"
                                               Style="{StaticResource GlyphMenuItem}" Click="OnOpenSystemTool"
                                               Visibility="Collapsed"/>
@@ -595,6 +597,8 @@
                             <DataGrid.ContextMenu>
                                 <ContextMenu x:Name="DelayGridMenu" Opened="DelayGridMenu_OnOpened">
                                     <MenuItem x:Name="DelayOpenLocMenuItem" Header="打开文件所在位置" Tag="&#xE838;" Style="{StaticResource GlyphMenuItem}" Click="OnOpenLocation"/>
+                                    <MenuItem x:Name="DelayUploadMenuItem" Header="上传到花见" Tag="&#xE898;"
+                                              Style="{StaticResource GlyphMenuItem}" Click="OnUploadToHanami"/>
                                     <Separator Style="{StaticResource MenuSeparator}"/>
                                     <MenuItem x:Name="DelayRemoveMenuItem" Header="删除" Tag="&#xE74D;" Style="{StaticResource DangerMenuItem}" Click="OnRemove"/>
                                 </ContextMenu>
@@ -1082,7 +1086,80 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Card 4: Appearance & Privilege Diagnostics -->
+                            <!-- Card 4: Hanami (花见) Upload -->
+                            <Border Style="{StaticResource SettingsCardStyle}">
+                                <StackPanel>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="36"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" FontFamily="{DynamicResource FontFamilyIcon}" FontSize="18"
+                                                   Text="&#xE898;" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                                            <TextBlock Text="花见（Hanami）上传" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                            <TextBlock Text="填写 Hanami 中转服务地址并保存后：右键文件即可上传（Windows 11 在「共享对象/发送到」里，旧版菜单在「显示更多选项」里）；开启剪贴板同步后，每次复制（Ctrl+C）的文本会自动同步到服务器。"
+                                                       Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="40,14,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="92"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
+
+                                        <TextBlock Grid.Row="0" Text="服务器地址" VerticalAlignment="Center" Margin="0,0,0,10"/>
+                                        <TextBox x:Name="HanamiUrlBox" Grid.Row="0" Grid.Column="1" Margin="0,0,0,10"
+                                                 helpers:TextBoxAssist.Placeholder="例如 http://192.168.1.10:3000"/>
+
+                                        <TextBlock Grid.Row="1" Text="管理密码" VerticalAlignment="Center" Margin="0,0,0,10"/>
+                                        <PasswordBox x:Name="HanamiPasswordBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,10"
+                                                     ToolTip="服务端设置 HANAMI_PASSWORD 时填写；留空表示服务端未启用密码"/>
+
+                                        <TextBlock Grid.Row="2" Text="设备名" VerticalAlignment="Center" Margin="0,0,0,10"/>
+                                        <TextBox x:Name="HanamiDeviceBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,10"
+                                                 helpers:TextBoxAssist.Placeholder="默认本机计算机名（最长 32 字符）"/>
+
+                                        <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox x:Name="HanamiClipboardToggle"
+                                                      Style="{StaticResource FluentToggleSwitchStyle}"
+                                                      Content="自动同步剪贴板"/>
+                                            <TextBlock Text="最短长度" Style="{StaticResource CaptionTextStyle}"
+                                                       VerticalAlignment="Center" Margin="16,0,6,0"/>
+                                            <TextBox x:Name="HanamiMinLengthBox" Width="56" Text="8" VerticalAlignment="Center"
+                                                     ToolTip="短于此长度的复制内容不上传"/>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid Margin="40,14,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="SettingsHanamiStatusText"
+                                                   Style="{StaticResource CaptionTextStyle}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center"
+                                                   Margin="0,0,12,0"/>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal">
+                                            <Button x:Name="HanamiMenuButton" Content="添加右键菜单" Margin="0,0,8,0"
+                                                    Click="OnToggleExplorerMenu"/>
+                                            <Button Content="测试连接" Margin="0,0,8,0" Click="OnTestHanamiConnection"/>
+                                            <Button Style="{StaticResource PrimaryButtonStyle}" Content="保存设置"
+                                                    Click="OnSaveHanamiSettings"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Card 5: Appearance & Privilege Diagnostics -->
                             <Border Style="{StaticResource SettingsCardStyle}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -1110,7 +1187,7 @@
                                 </Grid>
                             </Border>
 
-                            <!-- Card 5: About & Application Exit -->
+                            <!-- Card 6: About & Application Exit -->
                             <Border Style="{StaticResource SettingsCardStyle}">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
