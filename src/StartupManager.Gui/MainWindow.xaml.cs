@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -29,6 +30,10 @@ public partial class MainWindow : Window
     private HanamiClient? _hanamiClient;
     private ClipboardSync? _clipboardSync;
     private string _persistedSession = "";
+
+    // 上传记录与进度窗口（窗口按需创建，记录常驻）。
+    private readonly UploadTracker _uploadTracker = new();
+    private UploadProgressWindow? _uploadProgressWindow;
 
     // Navigation & responsive collapse state
     private string _activePageTag = "Startup";
@@ -338,6 +343,7 @@ public partial class MainWindow : Window
 
             _trayIcon = new TrayIcon(hwnd, iconPath);
             _trayIcon.ShowRequested += ShowMainWindow;
+            _trayIcon.UploadsRequested += ShowUploadProgress;
             _trayIcon.ExitRequested += ReallyExit;
 
             if (!_trayIcon.IsAvailable)
@@ -813,7 +819,6 @@ public partial class MainWindow : Window
             {
                 Upload = UploadClipboardToHanamiAsync,
             };
-            _clipboardSync.StatusChanged += UpdateHanamiStatus;
             ApplyClipboardSyncSettings();
         }
         catch
@@ -857,6 +862,25 @@ public partial class MainWindow : Window
         if (SettingsHanamiStatusText is not null)
             SettingsHanamiStatusText.Text = text;
     }
+
+    /// <summary>打开（或激活）上传进度窗口；记录本身常驻，关掉窗口后进度不丢。</summary>
+    private void ShowUploadProgress()
+    {
+        if (_uploadProgressWindow is { IsLoaded: true })
+        {
+            _uploadProgressWindow.Activate();
+            return;
+        }
+
+        var window = new UploadProgressWindow(_uploadTracker);
+        if (IsVisible) window.Owner = this;
+        window.Closed += (_, _) => _uploadProgressWindow = null;
+        _uploadProgressWindow = window;
+        window.Show();
+        window.Activate();
+    }
+
+    private void OnShowUploadProgress(object sender, RoutedEventArgs e) => ShowUploadProgress();
 
     private void UpdateExplorerMenuButton()
     {
@@ -969,15 +993,21 @@ public partial class MainWindow : Window
     /// <summary>剪贴板监听回调：把复制的文本同步到花见。</summary>
     private async Task UploadClipboardToHanamiAsync(string text)
     {
+        var bytes = Encoding.UTF8.GetByteCount(text);
+        var preview = text.Length > 40 ? text[..40].ReplaceLineEndings(" ") + "…" : text;
+        var task = _uploadTracker.Begin("剪贴板：" + preview, bytes);
         try
         {
-            await GetHanamiClient().UploadClipboardAsync(text);
+            var progress = new Progress<HanamiUploadProgress>(p => task.Report(p.BytesSent, p.TotalBytes));
+            var summary = await GetHanamiClient().UploadClipboardAsync(text, progress);
             PersistHanamiSession();
-            _vm.Status = $"已同步剪贴板内容（{text.Length} 字符）到花见。";
-            UpdateHanamiStatus($"剪贴板已同步：{text.Length} 字符 · {DateTime.Now:HH:mm:ss}");
+            task.Complete(summary);
+            _vm.Status = summary + "。";
+            UpdateHanamiStatus($"{summary} · {DateTime.Now:HH:mm:ss}");
         }
         catch (Exception ex)
         {
+            task.Fail(ex.Message);
             _vm.Status = "剪贴板上传失败：" + ex.Message;
             UpdateHanamiStatus("剪贴板上传失败：" + ex.Message);
             _trayIcon?.ShowBalloon("花见剪贴板同步失败", ex.Message);
@@ -1010,19 +1040,25 @@ public partial class MainWindow : Window
         _vm.IsBusy = true;
         var uploaded = 0;
         var errors = new List<string>();
+        ShowUploadProgress(); // 手动上传时顺带打开进度窗口
         try
         {
             foreach (var file in files)
             {
-                _vm.Status = $"正在上传 {Path.GetFileName(file)}…";
+                var name = Path.GetFileName(file);
+                var task = _uploadTracker.Begin(name, new FileInfo(file).Length);
+                _vm.Status = $"正在上传 {name}…";
                 try
                 {
-                    await GetHanamiClient().UploadFileAsync(file);
+                    var progress = new Progress<HanamiUploadProgress>(p => task.Report(p.BytesSent, p.TotalBytes));
+                    await GetHanamiClient().UploadFileAsync(file, progress);
+                    task.Complete();
                     uploaded++;
                 }
                 catch (Exception ex)
                 {
-                    errors.Add($"{Path.GetFileName(file)}：{ex.Message}");
+                    task.Fail(ex.Message);
+                    errors.Add($"{name}：{ex.Message}");
                 }
             }
             PersistHanamiSession();

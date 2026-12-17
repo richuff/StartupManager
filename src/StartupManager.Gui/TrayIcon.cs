@@ -91,6 +91,7 @@ internal sealed class TrayIcon : IDisposable
 
     private const int ID_SHOW = 1;
     private const int ID_EXIT = 2;
+    private const int ID_UPLOADS = 3;
 
     private readonly IntPtr _hWnd;
     private NOTIFYICONDATA _data;
@@ -99,6 +100,9 @@ internal sealed class TrayIcon : IDisposable
 
     public event Action? ShowRequested;
     public event Action? ExitRequested;
+
+    /// <summary>托盘菜单「上传进度」被点击。</summary>
+    public event Action? UploadsRequested;
 
     /// <param name="hWnd">Window handle that receives the tray callback messages.</param>
     /// <param name="iconPath">Path to the .ico used for the tray icon.</param>
@@ -172,6 +176,7 @@ internal sealed class TrayIcon : IDisposable
         try
         {
             AppendMenu(menu, MF_STRING, new IntPtr(ID_SHOW), "显示主窗口");
+            AppendMenu(menu, MF_STRING, new IntPtr(ID_UPLOADS), "上传进度");
             AppendMenu(menu, MF_SEPARATOR, IntPtr.Zero, "");
             AppendMenu(menu, MF_STRING, new IntPtr(ID_EXIT), "退出");
 
@@ -181,6 +186,7 @@ internal sealed class TrayIcon : IDisposable
                 p.X, p.Y, 0, _hWnd, IntPtr.Zero);
 
             if (cmd == ID_SHOW) ShowRequested?.Invoke();
+            else if (cmd == ID_UPLOADS) UploadsRequested?.Invoke();
             else if (cmd == ID_EXIT) ExitRequested?.Invoke();
         }
         finally { DestroyMenu(menu); }

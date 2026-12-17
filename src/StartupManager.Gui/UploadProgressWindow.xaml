@@ -1,0 +1,159 @@
+<Window x:Class="StartupManager.Gui.UploadProgressWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="上传进度"
+        Width="680"
+        Height="460"
+        MinWidth="540"
+        MinHeight="340"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource DialogSurfaceBrush}"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="36"
+                      ResizeBorderThickness="4"
+                      CornerRadius="0"
+                      GlassFrameThickness="0,0,0,1"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
+    <Border x:Name="DialogRoot"
+            Background="{DynamicResource DialogSurfaceBrush}"
+            BorderBrush="{DynamicResource StrokeDefaultBrush}"
+            BorderThickness="1">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="36"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Win11 Dialog Title Bar -->
+            <Grid Grid.Row="0" Background="{DynamicResource LayerFillSecondaryBrush}">
+                <Border BorderBrush="{DynamicResource StrokeDividerBrush}" BorderThickness="0,0,0,1"/>
+                <TextBlock Text="上传进度"
+                           FontSize="{DynamicResource FontSizeTitleBar}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextPrimaryBrush}"
+                           VerticalAlignment="Center"
+                           Margin="16,0,48,0"/>
+                <Button Style="{StaticResource TitleBarCloseButtonStyle}"
+                        Height="36"
+                        HorizontalAlignment="Right"
+                        WindowChrome.IsHitTestVisibleInChrome="True"
+                        ToolTip="关闭"
+                        AutomationProperties.Name="关闭"
+                        Click="OnClose">
+                    <Path Width="10" Height="10" Stretch="None"
+                          Data="M0.5,0.5 L9.5,9.5 M9.5,0.5 L0.5,9.5"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1"/>
+                </Button>
+            </Grid>
+
+            <!-- Summary -->
+            <TextBlock x:Name="SummaryText"
+                       Grid.Row="1"
+                       Foreground="{DynamicResource TextSecondaryBrush}"
+                       Margin="24,16,24,10"
+                       TextWrapping="Wrap"/>
+
+            <!-- Task list -->
+            <Grid Grid.Row="2" Margin="24,0,24,12">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl x:Name="TaskList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource SubCardBorderStyle}" Padding="12,10" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="26"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <TextBlock Grid.Column="0"
+                                                   FontFamily="{DynamicResource FontFamilyIcon}"
+                                                   FontSize="16"
+                                                   Text="&#xE8A5;"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   VerticalAlignment="Center"/>
+
+                                        <StackPanel Grid.Column="1" Margin="4,0,14,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <ProgressBar Height="4"
+                                                         Margin="0,7,0,6"
+                                                         Maximum="100"
+                                                         Value="{Binding Percent, Mode=OneWay}"/>
+                                            <TextBlock Text="{Binding Detail}"
+                                                       Style="{StaticResource CaptionTextStyle}"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Status}" HorizontalAlignment="Right">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsFinished}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource SuccessFillBrush}"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsFailed}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource DangerFillBrush}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding StartedAt}"
+                                                       Style="{StaticResource CaptionTextStyle}"
+                                                       HorizontalAlignment="Right"
+                                                       Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock x:Name="EmptyHint"
+                           Text="暂无上传记录。右键文件选择「上传到花见」，或复制文本触发剪贴板同步后，这里会显示进度。"
+                           Style="{StaticResource CaptionTextStyle}"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           TextAlignment="Center"
+                           MaxWidth="360"/>
+            </Grid>
+
+            <!-- Footer -->
+            <Border Grid.Row="3"
+                    Background="{DynamicResource DialogFooterBrush}"
+                    BorderBrush="{DynamicResource StrokeDividerBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="24,14">
+                <Grid>
+                    <Button x:Name="ClearButton"
+                            Content="清空已完成"
+                            HorizontalAlignment="Left"
+                            Click="OnClearFinished"/>
+                    <Button Content="关闭"
+                            MinWidth="96"
+                            HorizontalAlignment="Right"
+                            IsCancel="True"
+                            Click="OnClose"/>
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

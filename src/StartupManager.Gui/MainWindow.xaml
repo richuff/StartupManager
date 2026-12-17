@@ -400,6 +400,7 @@
                                             <MenuItem Header="从快照恢复…" Tag="&#xE777;" Style="{StaticResource GlyphMenuItem}" Click="OnRestoreSnapshot"/>
                                             <Separator Style="{StaticResource MenuSeparator}"/>
                                             <MenuItem Header="打开数据目录" Tag="&#xE838;" Style="{StaticResource GlyphMenuItem}" Click="OnOpenDataDir"/>
+                                            <MenuItem Header="上传进度…" Tag="&#xE898;" Style="{StaticResource GlyphMenuItem}" Click="OnShowUploadProgress"/>
                                             <MenuItem Header="内置 MCP 服务端…" Tag="&#xE968;" Style="{StaticResource GlyphMenuItem}" Click="OnShowMcp"/>
                                         </ContextMenu>
                                     </Button.ContextMenu>
@@ -1151,6 +1152,7 @@
                                         <StackPanel Grid.Column="1" Orientation="Horizontal">
                                             <Button x:Name="HanamiMenuButton" Content="添加右键菜单" Margin="0,0,8,0"
                                                     Click="OnToggleExplorerMenu"/>
+                                            <Button Content="上传进度" Margin="0,0,8,0" Click="OnShowUploadProgress"/>
                                             <Button Content="测试连接" Margin="0,0,8,0" Click="OnTestHanamiConnection"/>
                                             <Button Style="{StaticResource PrimaryButtonStyle}" Content="保存设置"
                                                     Click="OnSaveHanamiSettings"/>

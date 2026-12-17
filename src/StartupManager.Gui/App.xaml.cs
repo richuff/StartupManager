@@ -308,6 +308,22 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (string.Equals(target, "UploadProgress", StringComparison.OrdinalIgnoreCase))
+        {
+            // 上传进度窗口的离屏预览：三种状态各一条记录。
+            var tracker = new UploadTracker();
+            var running = tracker.Begin("Example.Setup.exe", 48L * 1024 * 1024);
+            running.Report(31L * 1024 * 1024, 48L * 1024 * 1024);
+            tracker.Begin("剪贴板：花见长文本示例…", 186 * 1024)
+                .Complete("文本较长（186 KB），已作为文件 clipboard-20261215-171015.txt 上传");
+            tracker.Begin("backup.zip", 12L * 1024 * 1024)
+                .Fail("上传超时，请检查花见服务器地址与网络。");
+
+            var progress = new UploadProgressWindow(tracker);
+            RenderFrameworkElement(progress, path, 680, 460);
+            return;
+        }
+
         var window = new MainWindow();
         if (window.DataContext is MainWindowViewModel vm)
         {

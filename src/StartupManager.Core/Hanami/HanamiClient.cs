@@ -14,6 +14,12 @@ public sealed class HanamiFileInfo
     public long Size { get; init; }
 }
 
+/// <summary>上传进度：已发送字节数 / 总字节数。</summary>
+public readonly record struct HanamiUploadProgress(long BytesSent, long TotalBytes)
+{
+    public double Percent => TotalBytes <= 0 ? 0 : Math.Clamp(BytesSent * 100d / TotalBytes, 0, 100);
+}
+
 /// <summary>
 /// 花见（hanami-monitor）HTTP 客户端，负责文件中转上传与剪贴板同步。
 ///
@@ -25,8 +31,9 @@ public sealed class HanamiFileInfo
 public sealed class HanamiClient : IDisposable
 {
     /// <summary>
-    /// 服务端 /api/clipboard 走通用 JSON 解析器，当前请求体上限为 16 KB
+    /// 服务端 /api/clipboard 走通用 JSON 解析器，请求体上限只有 16 KB
     /// （server/main.js 里 parse 的默认值），这里留出余量按 15 KB 判断。
+    /// 超过这个大小的文本改走 /api/files 以 .txt 文件上传，避免长文本被拒。
     /// </summary>
     public const int MaxClipboardBytes = 15 * 1024;
 
@@ -72,19 +79,45 @@ public sealed class HanamiClient : IDisposable
     }
 
     /// <summary>上传单个文件（POST /api/files?name=...，请求体是文件原始字节）。</summary>
-    public async Task<HanamiFileInfo> UploadFileAsync(string filePath, CancellationToken ct = default)
+    public async Task<HanamiFileInfo> UploadFileAsync(string filePath,
+        IProgress<HanamiUploadProgress>? progress = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(filePath))
             throw new StartupManagerException("没有可上传的文件。");
         if (!File.Exists(filePath))
             throw new StartupManagerException($"文件不存在：{filePath}");
 
-        var name = Path.GetFileName(filePath);
+        using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        return await UploadStreamAsync(stream, stream.Length, Path.GetFileName(filePath),
+            ContentTypeFor(filePath), progress, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 上传内存中的一段字节（用于把超长剪贴板文本当作 .txt 文件发送）。
+    /// </summary>
+    public async Task<HanamiFileInfo> UploadBytesAsync(byte[] data, string name, string contentType,
+        IProgress<HanamiUploadProgress>? progress = null, CancellationToken ct = default)
+    {
+        if (data.Length == 0)
+            throw new StartupManagerException("没有可上传的内容。");
+
+        using var stream = new MemoryStream(data, writable: false);
+        return await UploadStreamAsync(stream, data.Length, name, contentType, progress, ct)
+            .ConfigureAwait(false);
+    }
+
+    private async Task<HanamiFileInfo> UploadStreamAsync(Stream stream, long length, string name,
+        string contentType, IProgress<HanamiUploadProgress>? progress, CancellationToken ct)
+    {
         var url = new Uri(_baseUri, "api/files?name=" + Uri.EscapeDataString(name));
 
         for (var attempt = 0; ; attempt++)
         {
             await EnsureSessionAsync(ct).ConfigureAwait(false);
+
+            // 会话过期后需要重发，因此每次尝试都要把流退回到开头。
+            if (stream.CanSeek) stream.Position = 0;
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(UploadTimeout);
@@ -92,11 +125,9 @@ public sealed class HanamiClient : IDisposable
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Post, url);
-                var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete);
-                var content = new StreamContent(stream);
-                content.Headers.ContentType = new MediaTypeHeaderValue(ContentTypeFor(filePath));
-                content.Headers.ContentLength = stream.Length;
+                var content = new StreamContent(new ProgressStream(stream, progress, length));
+                content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+                content.Headers.ContentLength = length;
                 request.Content = content;
                 ApplySession(request);
 
@@ -114,7 +145,7 @@ public sealed class HanamiClient : IDisposable
                 if (!response.IsSuccessStatusCode)
                     throw new StartupManagerException(DescribeError(response, body, "上传文件失败"));
 
-                return ParseFileInfo(body, name, new FileInfo(filePath).Length);
+                return ParseFileInfo(body, name, length);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -123,16 +154,27 @@ public sealed class HanamiClient : IDisposable
         }
     }
 
-    /// <summary>把一段文本上传到花见剪贴板（POST /api/clipboard）。</summary>
-    public async Task UploadClipboardAsync(string text, CancellationToken ct = default)
+    /// <summary>
+    /// 把一段文本同步到花见，返回给用户看的说明。
+    /// 服务端 /api/clipboard 的请求体上限只有 16 KB，超长文本改以
+    /// <c>clipboard-时间戳.txt</c> 的形式走 /api/files，保证内容完整送达。
+    /// </summary>
+    public async Task<string> UploadClipboardAsync(string text,
+        IProgress<HanamiUploadProgress>? progress = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(text))
             throw new StartupManagerException("剪贴板没有可同步的文本。");
 
-        if (Encoding.UTF8.GetByteCount(text) > MaxClipboardBytes)
-            throw new StartupManagerException(
-                $"文本超过服务端 {MaxClipboardBytes / 1024} KB 的剪贴板请求上限，已跳过。");
+        var bytes = Encoding.UTF8.GetByteCount(text);
+        if (bytes > MaxClipboardBytes)
+        {
+            var name = $"clipboard-{DateTime.Now:yyyyMMdd-HHmmss}.txt";
+            await UploadBytesAsync(Encoding.UTF8.GetBytes(text), name, "text/plain", progress, ct)
+                .ConfigureAwait(false);
+            return $"文本较长（{bytes / 1024} KB），已作为文件 {name} 上传";
+        }
 
+        progress?.Report(new HanamiUploadProgress(0, bytes));
         var device = string.IsNullOrWhiteSpace(_settings.DeviceName)
             ? Environment.MachineName
             : _settings.DeviceName.Trim();
@@ -140,6 +182,8 @@ public sealed class HanamiClient : IDisposable
 
         await SendJsonAsync(HttpMethod.Post, "api/clipboard",
             new { content = text, device }, "同步剪贴板失败", ct).ConfigureAwait(false);
+        progress?.Report(new HanamiUploadProgress(bytes, bytes));
+        return $"已同步剪贴板（{text.Length} 字符）";
     }
 
     /// <summary>测试连通性：读取 /api/state（同时验证地址与登录状态）。</summary>
@@ -333,6 +377,75 @@ public sealed class HanamiClient : IDisposable
         ".txt" or ".log" or ".md" or ".csv" or ".json" or ".xml" or ".yml" or ".yaml" => "text/plain",
         _ => "application/octet-stream",
     };
+
+    /// <summary>
+    /// 只读包装流：把 HttpContent 读取的字节数上报为上传进度。
+    /// 每 128 KB 上报一次，避免进度回调过于频繁。
+    /// </summary>
+    private sealed class ProgressStream : Stream
+    {
+        private const long ReportStep = 128 * 1024;
+
+        private readonly Stream _inner;
+        private readonly IProgress<HanamiUploadProgress>? _progress;
+        private readonly long _total;
+        private long _read;
+        private long _reported;
+
+        public ProgressStream(Stream inner, IProgress<HanamiUploadProgress>? progress, long total)
+        {
+            _inner = inner;
+            _progress = progress;
+            _total = total;
+        }
+
+        private int Track(int count)
+        {
+            if (count <= 0) return count;
+
+            _read += count;
+            if (_progress is null) return count;
+
+            if (_read - _reported >= ReportStep || _read >= _total)
+            {
+                _reported = _read;
+                _progress.Report(new HanamiUploadProgress(_read, _total));
+            }
+            return count;
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => _total;
+
+        public override long Position
+        {
+            get => _read;
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => Track(_inner.Read(buffer, offset, count));
+
+        public override int Read(Span<byte> buffer) => Track(_inner.Read(buffer));
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+            => Track(await _inner.ReadAsync(buffer.AsMemory(offset, count), ct).ConfigureAwait(false));
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+            => Track(await _inner.ReadAsync(buffer, ct).ConfigureAwait(false));
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            // 内层流由调用方负责释放。
+            base.Dispose(disposing);
+        }
+    }
 
     public void Dispose() => _http.Dispose();
 }

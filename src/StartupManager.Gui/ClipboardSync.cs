@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 
 namespace StartupManager.Gui;
@@ -11,7 +10,6 @@ namespace StartupManager.Gui;
 internal sealed class ClipboardSync : IDisposable
 {
     private const int WM_CLIPBOARDUPDATE = 0x031D;
-    private const int MaxBytes = 15 * 1024; // 服务端 /api/clipboard 的 JSON 请求体上限为 16 KB
 
     // 密码管理器等会设置这两个格式，表示“不要监听/同步这段内容”。
     private const string ExcludeFormatName = "ExcludeClipboardContentFromMonitorProcessing";
@@ -47,9 +45,6 @@ internal sealed class ClipboardSync : IDisposable
     /// <summary>短于此长度的文本不上传。</summary>
     public int MinLength { get; set; } = 8;
 
-    /// <summary>跳过、失败等提示文案（在 UI 线程触发）。</summary>
-    public event Action<string>? StatusChanged;
-
     public bool IsListening => _listening;
 
     /// <summary>在窗口 WndProc 中转发消息；返回 true 表示是本类关心的消息。</summary>
@@ -78,12 +73,6 @@ internal sealed class ClipboardSync : IDisposable
         var text = Clipboard.GetText();
         if (string.IsNullOrWhiteSpace(text)) return;
         if (text.Length < Math.Max(1, MinLength)) return;
-
-        if (Encoding.UTF8.GetByteCount(text) > MaxBytes)
-        {
-            StatusChanged?.Invoke($"剪贴板文本超过 {MaxBytes / 1024} KB，已跳过。");
-            return;
-        }
 
         if (text == _lastUploaded) return; // 同一段内容不重复上传
 
